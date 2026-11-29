@@ -794,6 +794,49 @@ mod shared_owner_tests {
     }
 
     #[tokio::test]
+    async fn policy_reads_distinguish_missing_filtered_and_corrupt_rows() {
+        let _guard = crate::TEST_KEYRING_LOCK.lock().await;
+        let _restore = RestoreStore(keyring_core::get_default_store());
+        keyring_core::set_default_store(keyring_core::mock::Store::new().unwrap());
+        let directory = tempfile::tempdir().unwrap();
+        let app = SecureStorage::new_with_process_local_keyring(directory.path()).unwrap();
+        app.core
+            .with_connection(|conn| {
+                conn.execute(
+                    "INSERT INTO presentation_policies
+                     (id, policy_json, version, synced_at, deployment_profile_id)
+                     VALUES ('broken', '{', 1, '2026-01-01', 'profile-a')",
+                    [],
+                )
+            })
+            .await
+            .unwrap();
+
+        assert!(app
+            .get_presentation_policy("missing")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(app
+            .get_presentation_policies(Some("profile-b"))
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(matches!(
+            app.get_presentation_policy("broken").await,
+            Err(StorageError::Database(
+                rusqlite::Error::ToSqlConversionFailure(_)
+            ))
+        ));
+        assert!(matches!(
+            app.get_presentation_policies(Some("profile-a")).await,
+            Err(StorageError::Database(
+                rusqlite::Error::ToSqlConversionFailure(_)
+            ))
+        ));
+    }
+
+    #[tokio::test]
     async fn legacy_databases_survive_both_initialization_orders_and_reopen() {
         let _guard = crate::TEST_KEYRING_LOCK.lock().await;
         let _restore = RestoreStore(keyring_core::get_default_store());
