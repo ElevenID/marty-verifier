@@ -1,10 +1,10 @@
 //! Oid4vp verification operations.
 
 use super::{
-    parse_json_input, AppError, AppResult, AppState, Oid4vpCheckStatus,
-    Oid4vpCoreVerificationResult, Oid4vpScope, PresentationDefinition, PresentationSubmission,
-    RevocationStatus, TrustChainStatus, Value, VerificationEngine, VerificationResult,
-    VerificationStatus, VerifyRequest, URL_SAFE_NO_PAD,
+    parse_json_input, AppError, AppResult, Oid4vpCheckStatus, Oid4vpCoreVerificationResult,
+    Oid4vpScope, PresentationDefinition, PresentationSubmission, RevocationStatus,
+    TrustChainStatus, Value, VerificationEngine, VerificationResult, VerificationStatus,
+    VerifyRequest, URL_SAFE_NO_PAD,
 };
 use base64::Engine;
 
@@ -19,31 +19,19 @@ use base64::Engine;
 #[cfg(feature = "oid4vp")]
 pub(super) async fn verify_oid4vp_payload(
     request: &VerifyRequest,
-    state: &AppState,
+    oid4vp_cfg: crate::config::Oid4vpConfig,
     is_online: bool,
 ) -> AppResult<VerificationResult> {
     let raw = parse_json_input(&request.credential_data, "OID4VP")?;
 
-    let vp_token = raw
-        .get("vp_token")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| AppError::Verification("OID4VP payload missing 'vp_token' field".into()))?
-        .to_string();
-
-    let nonce = raw
-        .get("nonce")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-
-    let oid4vp_cfg = state.config.read().await.oid4vp.clone();
+    let vp_token = presentation_token(&raw)?;
 
     // ── Online path — delegate to marty-credentials API ──────────────
     if is_online {
         if let Some(ref api_url) = oid4vp_cfg.credentials_api_url {
             return verify_oid4vp_online(
                 &raw,
-                &vp_token,
+                vp_token,
                 &oid4vp_cfg.verifier_id,
                 api_url,
                 oid4vp_cfg.credentials_api_token.as_deref(),
@@ -54,19 +42,39 @@ pub(super) async fn verify_oid4vp_payload(
         }
     }
 
-    // ── Offline path — call VerificationEngine directly ───────────────
-    let engine = VerificationEngine::new(
-        oid4vp_cfg.verifier_id.clone(),
-        oid4vp_cfg.response_uri.clone(),
-    );
+    let engine = VerificationEngine::new(oid4vp_cfg.verifier_id, oid4vp_cfg.response_uri);
+    Ok(verify_local_presentation(
+        &raw,
+        vp_token,
+        &engine,
+        &request.credential_type,
+        is_online,
+    ))
+}
 
-    let token_result = engine.verify_vp_token(&vp_token, &nonce);
+#[cfg(feature = "oid4vp")]
+fn presentation_token(raw: &Value) -> AppResult<&str> {
+    raw.get("vp_token")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AppError::Verification("OID4VP payload missing 'vp_token' field".into()))
+}
+
+#[cfg(feature = "oid4vp")]
+fn verify_local_presentation(
+    raw: &Value,
+    vp_token: &str,
+    engine: &VerificationEngine,
+    credential_type: &str,
+    is_online: bool,
+) -> VerificationResult {
+    let nonce = raw.get("nonce").and_then(Value::as_str).unwrap_or("");
+    let token_result = engine.verify_vp_token(vp_token, nonce);
 
     // Optional structural check when neither PEX object is present; fail closed
     // when the pair is partial or malformed.
     let holder_proof_valid = oid4vp_presentation_proof_passed(&token_result);
     let structural_errors = if holder_proof_valid {
-        oid4vp_presentation_exchange_errors(&engine, &raw, &vp_token)
+        oid4vp_presentation_exchange_errors(engine, raw, vp_token)
     } else {
         vec![]
     };
@@ -89,14 +97,14 @@ pub(super) async fn verify_oid4vp_payload(
         );
     }
 
-    Ok(VerificationResult {
+    VerificationResult {
         verification_id: uuid::Uuid::new_v4().to_string(),
         status: if holder_presentation_valid {
             VerificationStatus::Failed
         } else {
             VerificationStatus::Invalid
         },
-        credential_type: request.credential_type.clone(),
+        credential_type: credential_type.to_owned(),
         issuer: None,
         disclosed_claims: serde_json::json!({}),
         trust_chain: TrustChainStatus {
@@ -113,7 +121,7 @@ pub(super) async fn verify_oid4vp_payload(
         open_badge_details: None,
         liveness: None,
         face_match: None,
-    })
+    }
 }
 
 #[cfg(feature = "oid4vp")]
@@ -217,70 +225,11 @@ pub fn verify_oid4vp_offline(
 ) -> crate::error::AppResult<VerificationResult> {
     let raw = parse_json_input(credential_data_json, "OID4VP")?;
 
-    let vp_token = raw
-        .get("vp_token")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| AppError::Verification("OID4VP payload missing 'vp_token' field".into()))?
-        .to_string();
-
-    let nonce = raw
-        .get("nonce")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-
-    let engine = VerificationEngine::new(verifier_id.to_string(), response_uri.to_string());
-
-    let token_result = engine.verify_vp_token(&vp_token, &nonce);
-
-    let holder_proof_valid = oid4vp_presentation_proof_passed(&token_result);
-    let structural_errors = if holder_proof_valid {
-        oid4vp_presentation_exchange_errors(&engine, &raw, &vp_token)
-    } else {
-        vec![]
-    };
-
-    let holder_presentation_valid = holder_proof_valid && structural_errors.is_empty();
-
-    let mut warnings: Vec<String> =
-        vec!["OID4VP offline mode — revocation and trust anchoring not available".into()];
-    warnings.extend(structural_errors.iter().cloned());
-    for err in &token_result.errors {
-        warnings.push(format!("Verification error: {}", err));
-    }
-
-    if holder_presentation_valid {
-        warnings.push(
-            "Holder presentation proof is valid, but embedded credential issuer proofs, trust, and status were not verified"
-                .into(),
-        );
-    }
-
-    Ok(VerificationResult {
-        verification_id: uuid::Uuid::new_v4().to_string(),
-        status: if holder_presentation_valid {
-            VerificationStatus::Failed
-        } else {
-            VerificationStatus::Invalid
-        },
-        credential_type: "oid4vp".to_string(),
-        issuer: None,
-        disclosed_claims: serde_json::json!({}),
-        trust_chain: TrustChainStatus {
-            valid: false,
-            chain_type: "oid4vp".to_string(),
-            trust_anchor: None,
-            offline_verified: true,
-        },
-        revocation_status: RevocationStatus::Unknown,
-        verified_at: chrono::Utc::now().to_rfc3339(),
-        warnings,
-        emrtd_details: None,
-        dtc_details: None,
-        open_badge_details: None,
-        liveness: None,
-        face_match: None,
-    })
+    let vp_token = presentation_token(&raw)?;
+    let engine = VerificationEngine::new(verifier_id.to_owned(), response_uri.to_owned());
+    Ok(verify_local_presentation(
+        &raw, vp_token, &engine, "oid4vp", false,
+    ))
 }
 
 /// Online path: POST vp_token to marty-credentials `/v1/verification/verify`.
@@ -421,4 +370,28 @@ pub(super) async fn verify_oid4vp_online(
         liveness: None,
         face_match: None,
     })
+}
+
+#[cfg(all(test, feature = "oid4vp"))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn online_without_endpoint_keeps_local_result_and_connectivity_flags() {
+        let request: VerifyRequest = serde_json::from_value(serde_json::json!({
+            "credential_type": "sd-jwt",
+            "credential_data": r#"{"vp_token":"malformed"}"#,
+        }))
+        .unwrap();
+        let result = verify_oid4vp_payload(&request, crate::config::Oid4vpConfig::default(), true)
+            .await
+            .unwrap();
+        assert!(matches!(result.status, VerificationStatus::Invalid));
+        assert_eq!(result.credential_type, "sd-jwt");
+        assert!(!result.trust_chain.offline_verified);
+        assert!(!result
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("offline mode")));
+    }
 }

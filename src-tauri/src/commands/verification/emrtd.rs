@@ -168,11 +168,6 @@ pub(super) async fn verify_emrtd_payload(
             MockPassportReader::new(sod_bytes.clone(), dg_map.clone(), payload.country.clone());
         verify_from_reader(&reader, &registry)
     } else {
-        // Build security object from SOD
-        let security_object = SecurityObject::from_sod_der(&sod_bytes, payload.country.clone())
-            .map_err(|e| {
-                AppError::Verification(format!("Failed to parse SOD for verification: {}", e))
-            })?;
         verify_emrtd(&security_object, &dg_map, &registry)
     };
 

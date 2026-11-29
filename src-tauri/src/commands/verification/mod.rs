@@ -643,7 +643,8 @@ pub async fn verify_credential(
         "oid4vp" | "sd-jwt" => {
             #[cfg(feature = "oid4vp")]
             {
-                verify_oid4vp_payload(&request, &state, is_online).await?
+                let config = state.config.read().await.oid4vp.clone();
+                verify_oid4vp_payload(&request, config, is_online).await?
             }
             #[cfg(not(feature = "oid4vp"))]
             {
