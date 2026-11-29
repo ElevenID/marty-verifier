@@ -519,21 +519,13 @@ impl SecureStorage {
     ) -> Result<Option<crate::PresentationPolicy>, StorageError> {
         self.core
             .with_connection(|conn| {
-                let result = conn.query_row(
+                conn.query_row(
                     "SELECT policy_json FROM presentation_policies WHERE id = ?",
                     [id],
-                    |row| {
-                        let json: String = row.get(0)?;
-                        serde_json::from_str(&json)
-                            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
-                    },
-                );
-
-                match result {
-                    Ok(policy) => Ok(Some(policy)),
-                    Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-                    Err(e) => Err(e.into()),
-                }
+                    decode_presentation_policy,
+                )
+                .optional()
+                .map_err(Into::into)
             })
             .await
     }
@@ -555,11 +547,10 @@ impl SecureStorage {
 
                 let mut stmt = conn.prepare(query)?;
                 let policies = stmt
-                    .query_map(rusqlite::params_from_iter(params.iter()), |row| {
-                        let json: String = row.get(0)?;
-                        serde_json::from_str(&json)
-                            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
-                    })?
+                    .query_map(
+                        rusqlite::params_from_iter(params.iter()),
+                        decode_presentation_policy,
+                    )?
                     .collect::<Result<Vec<_>, _>>()?;
 
                 Ok(policies)
@@ -632,6 +623,13 @@ impl marty_sync::PolicyStorage for SecureStorage {
             .await
             .map_err(|e| marty_sync::SyncError::StorageError(e.to_string()))
     }
+}
+
+fn decode_presentation_policy(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<crate::PresentationPolicy> {
+    let json: String = row.get(0)?;
+    serde_json::from_str(&json).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
 }
 
 fn get_schema_version(conn: &Connection) -> Result<i32, StorageError> {
