@@ -65,7 +65,7 @@ pub struct Oid4vpConfig {
     /// URL the wallet should POST the VP response to (response_uri in requests)
     pub response_uri: String,
     /// Base URL of the marty-credentials API, used for online VP verification.
-    /// When `None` the verifier falls back to offline-only processing.
+    /// Online scans require a configured endpoint.
     pub credentials_api_url: Option<String>,
     /// Bearer token for the marty-credentials API (if required)
     pub credentials_api_token: Option<String>,

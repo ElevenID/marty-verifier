@@ -28,18 +28,23 @@ pub(super) async fn verify_oid4vp_payload(
 
     // ── Online path — delegate to marty-credentials API ──────────────
     if is_online {
-        if let Some(ref api_url) = oid4vp_cfg.credentials_api_url {
-            return verify_oid4vp_online(
-                &raw,
-                vp_token,
-                &oid4vp_cfg.verifier_id,
-                api_url,
-                oid4vp_cfg.credentials_api_token.as_deref(),
-                oid4vp_cfg.online_timeout_ms,
-                request,
-            )
-            .await;
-        }
+        let api_url = oid4vp_cfg
+            .credentials_api_url
+            .as_deref()
+            .filter(|url| !url.trim().is_empty())
+            .ok_or_else(|| {
+                AppError::Config("Online OID4VP verification requires a configured endpoint".into())
+            })?;
+        return verify_oid4vp_online(
+            &raw,
+            vp_token,
+            &oid4vp_cfg.verifier_id,
+            api_url,
+            oid4vp_cfg.credentials_api_token.as_deref(),
+            oid4vp_cfg.online_timeout_ms,
+            request,
+        )
+        .await;
     }
 
     let engine = VerificationEngine::new(oid4vp_cfg.verifier_id, oid4vp_cfg.response_uri);
@@ -48,7 +53,6 @@ pub(super) async fn verify_oid4vp_payload(
         vp_token,
         &engine,
         &request.credential_type,
-        is_online,
     ))
 }
 
@@ -65,7 +69,6 @@ fn verify_local_presentation(
     vp_token: &str,
     engine: &VerificationEngine,
     credential_type: &str,
-    is_online: bool,
 ) -> VerificationResult {
     let nonce = raw.get("nonce").and_then(Value::as_str).unwrap_or("");
     let token_result = engine.verify_vp_token(vp_token, nonce);
@@ -81,10 +84,8 @@ fn verify_local_presentation(
 
     let holder_presentation_valid = holder_proof_valid && structural_errors.is_empty();
 
-    let mut warnings: Vec<String> = vec![];
-    if !is_online {
-        warnings.push("OID4VP offline mode — revocation and trust anchoring not available".into());
-    }
+    let mut warnings =
+        vec!["OID4VP offline mode — revocation and trust anchoring not available".to_owned()];
     warnings.extend(structural_errors.iter().cloned());
     for err in &token_result.errors {
         warnings.push(format!("Verification error: {}", err));
@@ -111,7 +112,7 @@ fn verify_local_presentation(
             valid: false,
             chain_type: "oid4vp".to_string(),
             trust_anchor: None,
-            offline_verified: !is_online,
+            offline_verified: true,
         },
         revocation_status: RevocationStatus::Unknown,
         verified_at: chrono::Utc::now().to_rfc3339(),
@@ -227,9 +228,7 @@ pub fn verify_oid4vp_offline(
 
     let vp_token = presentation_token(&raw)?;
     let engine = VerificationEngine::new(verifier_id.to_owned(), response_uri.to_owned());
-    Ok(verify_local_presentation(
-        &raw, vp_token, &engine, "oid4vp", false,
-    ))
+    Ok(verify_local_presentation(&raw, vp_token, &engine, "oid4vp"))
 }
 
 /// Online path: POST vp_token to marty-credentials `/v1/verification/verify`.
@@ -376,22 +375,44 @@ pub(super) async fn verify_oid4vp_online(
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn online_without_endpoint_keeps_local_result_and_connectivity_flags() {
-        let request: VerifyRequest = serde_json::from_value(serde_json::json!({
-            "credential_type": "sd-jwt",
+    fn scan_request(credential_type: &str) -> VerifyRequest {
+        serde_json::from_value(serde_json::json!({
+            "credential_type": credential_type,
             "credential_data": r#"{"vp_token":"malformed"}"#,
         }))
-        .unwrap();
-        let result = verify_oid4vp_payload(&request, crate::config::Oid4vpConfig::default(), true)
-            .await
-            .unwrap();
-        assert!(matches!(result.status, VerificationStatus::Invalid));
-        assert_eq!(result.credential_type, "sd-jwt");
-        assert!(!result.trust_chain.offline_verified);
-        assert!(!result
-            .warnings
-            .iter()
-            .any(|warning| warning.contains("offline mode")));
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn online_scan_requires_an_endpoint() {
+        for credential_type in ["oid4vp", "sd-jwt"] {
+            for endpoint in [None, Some(""), Some("  ")] {
+                let config = crate::config::Oid4vpConfig {
+                    credentials_api_url: endpoint.map(str::to_owned),
+                    ..Default::default()
+                };
+                let result =
+                    verify_oid4vp_payload(&scan_request(credential_type), config, true).await;
+                assert!(matches!(result, Err(AppError::Config(_))));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn offline_scan_reports_local_proof_only() {
+        for credential_type in ["oid4vp", "sd-jwt"] {
+            let result =
+                verify_oid4vp_payload(&scan_request(credential_type), Default::default(), false)
+                    .await
+                    .unwrap();
+            assert!(matches!(result.status, VerificationStatus::Invalid));
+            assert_eq!(result.credential_type, credential_type);
+            assert!(result.trust_chain.offline_verified);
+            assert!(!result.trust_chain.valid);
+            assert!(result
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("offline mode")));
+        }
     }
 }
