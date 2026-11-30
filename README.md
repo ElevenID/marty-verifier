@@ -71,7 +71,7 @@ marty-verifier/
 
 ### Simple Kiosk
 - Camera for QR code scanning
-- Basic mDL/OID4VP/DTC/Open Badge verification
+- Basic mDL/DTC/Open Badge verification
 - No biometrics
 
 ### Complex Kiosk
@@ -125,8 +125,8 @@ workflows and local wrapper scripts use this same build contract.
 |---------|-------------|
 | `iaca` | AAMVA IACA certificate validation |
 | `csca` | ICAO CSCA/DSC certificate validation |
-| `oid4vp` | OpenID for Verifiable Presentations |
-| `sd-jwt` | Selective Disclosure JWT credentials |
+| `oid4vp` | Enables offline holder-proof conformance tests |
+| `sd-jwt` | Reserved for build compatibility |
 | `biometrics` | Face matching verification |
 | `reporting` | Remote event reporting |
 | `nfc` | NFC reader support |
