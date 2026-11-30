@@ -411,7 +411,7 @@ function LocalScanPanel({
           </details>
 
           <Chip
-            label={credentialType}
+            label={selectedType}
             color="primary"
             variant="outlined"
           />
