@@ -152,14 +152,13 @@ describe('VerifierPanel request admission', () => {
     expect(verify.mock.calls[0][0]).toMatchObject({ require_liveness: false, liveness_challenge: undefined });
   });
 
-  it('preserves a supplied OID4VP request and nonce', async () => {
-    const oid4vp = '{"vp_token":"signed-vp-token","nonce":"request-nonce"}';
-    render(<VerifierPanel credentialType="oid4vp" />);
-    enterPayload(oid4vp);
-    disableLiveness();
-    fireEvent.click(screen.getByRole('button', { name: 'Start Verification' }));
-    await waitFor(() => expect(verify).toHaveBeenCalledTimes(1));
-    expect(verify.mock.calls[0][0]).toMatchObject({ credential_type: 'oid4vp', credential_data: oid4vp });
+  it.each(['oid4vp', 'sd-jwt'])('withholds the manual scan form for %s', (type) => {
+    render(<VerifierPanel credentialType={type} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('application-bound Gateway transaction');
+    expect(screen.queryByTestId('credential-data-input')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start Verification' })).not.toBeInTheDocument();
+    expect(issueChallenge).not.toHaveBeenCalled();
+    expect(verify).not.toHaveBeenCalled();
   });
 
   it('shows a missing governed policy error without producing a verification result', async () => {

@@ -6,12 +6,6 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Duration, Utc};
 use marty_app_storage::OpenBadgeVerificationMethod;
-#[cfg(feature = "oid4vp")]
-use marty_oid4vci::verifier::{
-    PresentationDefinition, PresentationSubmission, VerificationCheckStatus as Oid4vpCheckStatus,
-    VerificationEngine, VerificationResult as Oid4vpCoreVerificationResult,
-    VerificationScope as Oid4vpScope,
-};
 use marty_secure_storage::{
     OpenBadgeTrustRecord, TrustAnchorRecord, TrustAnchorType as CoreTrustAnchorType,
     TrustPackageProvenance,
@@ -49,12 +43,6 @@ use dtc::*;
 mod open_badges;
 pub use open_badges::verify_open_badge_offline;
 use open_badges::*;
-#[cfg(feature = "oid4vp")]
-mod oid4vp;
-#[cfg(feature = "oid4vp")]
-pub use oid4vp::verify_oid4vp_offline;
-#[cfg(feature = "oid4vp")]
-use oid4vp::*;
 mod emrtd;
 pub use emrtd::verify_emrtd_offline;
 use emrtd::*;
@@ -544,6 +532,16 @@ pub enum RevocationStatus {
     CachedValid,
 }
 
+fn local_scan_type(label: &str) -> AppResult<String> {
+    let normalized = label.to_ascii_lowercase();
+    match normalized.trim() {
+        "oid4vp" | "sd-jwt" => Err(AppError::Verification(
+            "OID4VP and SD-JWT scans require an application-bound Gateway transaction".into(),
+        )),
+        _ => Ok(normalized),
+    }
+}
+
 /// Verify a credential
 #[tauri::command]
 pub async fn verify_credential(
@@ -552,7 +550,7 @@ pub async fn verify_credential(
 ) -> AppResult<VerificationResult> {
     #[cfg(feature = "reporting")]
     let started_at = std::time::Instant::now();
-    request.credential_type = normalize_credential_type(&request.credential_type);
+    request.credential_type = local_scan_type(&request.credential_type)?;
     if request.policy.is_some() {
         return Err(AppError::Config(
             "Inline verification policies are unsupported; configure an active presentation policy"
@@ -640,16 +638,6 @@ pub async fn verify_credential(
         "emrtd" => verify_emrtd_payload(&request, &state, is_online).await?,
         "dtc" => verify_dtc_payload(&request, &state, is_online).await?,
         "open-badge" => verify_open_badge_payload(&request, &state, is_online).await?,
-        "oid4vp" | "sd-jwt" => {
-            #[cfg(feature = "oid4vp")]
-            {
-                verify_oid4vp_payload(&request, &state, is_online).await?
-            }
-            #[cfg(not(feature = "oid4vp"))]
-            {
-                unsupported_result(&request, "OID4VP support is not included in this build")
-            }
-        }
         _ => unsupported_result(&request, "Unsupported credential type"),
     };
 

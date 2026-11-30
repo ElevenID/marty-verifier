@@ -1,7 +1,7 @@
 # Verifier vector ownership
 
 These public vectors belong to `tests/oid4vp_conformance.rs`, which exercises
-the offline Tauri adapter's parsing and verification-result construction.
+Core holder-proof checks through a test-only adapter.
 Keep the fixtures local so package tests remain hermetic. Core owns engine
 verification and its own presentation definition; Authenticator owns wallet
 protocol vectors. Update the relevant adapter case with each fixture change.

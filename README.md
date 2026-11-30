@@ -21,10 +21,14 @@ Verification submits that input to the native command using the configured
 presentation policy. When liveness is requested, prepare the challenge and
 complete its steps before submitting the credential. Empty input is rejected.
 
+OID4VP and SD-JWT require an application-bound Gateway transaction. Desktop
+scans for both formats are unavailable until that integration ships. Existing
+`oid4vp` endpoint and token settings are ignored.
+
 ## Features
 
 - **Offline-First**: Operates without network for 72+ hours with local trust anchor cache
-- **Multi-Credential Support**: mDL (ISO 18013-5), eMRTD (ICAO 9303), OID4VP, SD-JWT, DTC, Open Badges 3.0
+- **Multi-Credential Support**: mDL (ISO 18013-5), eMRTD (ICAO 9303), DTC, Open Badges 3.0
 - **Secure Storage**: SQLCipher encrypted database with platform keychain integration
 - **Open-Source Capabilities**: Every capability compiled into the OSS build is available without a license key
 - **Trust Anchor Sync**: AAMVA DTS, ICAO PKD sources with USB import for air-gapped environments
@@ -67,7 +71,7 @@ marty-verifier/
 
 ### Simple Kiosk
 - Camera for QR code scanning
-- Basic mDL/OID4VP/DTC/Open Badge verification
+- Basic mDL/DTC/Open Badge verification
 - No biometrics
 
 ### Complex Kiosk
@@ -121,8 +125,8 @@ workflows and local wrapper scripts use this same build contract.
 |---------|-------------|
 | `iaca` | AAMVA IACA certificate validation |
 | `csca` | ICAO CSCA/DSC certificate validation |
-| `oid4vp` | OpenID for Verifiable Presentations |
-| `sd-jwt` | Selective Disclosure JWT credentials |
+| `oid4vp` | Enables offline holder-proof conformance tests |
+| `sd-jwt` | Reserved for build compatibility |
 | `biometrics` | Face matching verification |
 | `reporting` | Remote event reporting |
 | `nfc` | NFC reader support |

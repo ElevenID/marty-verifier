@@ -36,43 +36,28 @@ import { useAppStore } from '@/store';
 import VerificationResultCard from './VerificationResultCard';
 import { errorMessage } from '@/utils/errors';
 
-/**
- * Normalize OID4VP credential data before sending to the backend.
- *
- * The Rust `verify_oid4vp_payload` expects a JSON object:
- *   { "vp_token": "...", "nonce": "...", "presentation_submission"?: {...} }
- *
- * If the caller passes a raw compact JWT (starts with "eyJ"), wrap it.
- * If it's already valid JSON with a "vp_token" field, pass it through unchanged.
- */
-function normalizeOid4vpPayload(raw: string): string {
-  const trimmed = raw.trim();
-  // Already a JSON object — check for vp_token key
-  if (trimmed.startsWith('{')) {
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (parsed.vp_token) return trimmed;
-    } catch {
-      // fall through to JWT wrapping below
-    }
-  }
-  // Raw JWT VP token — wrap it
-  if (trimmed.startsWith('eyJ')) {
-    return JSON.stringify({ vp_token: trimmed, nonce: '' });
-  }
-  return raw;
-}
-
 interface VerifierPanelProps {
   credentialType?: string;
   onVerificationComplete?: (result: VerificationResult) => void;
 }
 
-export default function VerifierPanel({
-  credentialType = 'mdl',
+export default function VerifierPanel(props: VerifierPanelProps) {
+  const type = props.credentialType?.trim().toLowerCase();
+  if (type === 'oid4vp' || type === 'sd-jwt') {
+    return (
+      <Alert severity="info">
+        {type.toUpperCase()} requires an application-bound Gateway transaction.
+        Desktop scanning for this format is unavailable.
+      </Alert>
+    );
+  }
+  return <LocalScanPanel {...props} />;
+}
+
+function LocalScanPanel({
+  credentialType: selectedType = 'mdl',
   onVerificationComplete,
 }: VerifierPanelProps) {
-  const selectedType = credentialType;
   const [useNfc, setUseNfc] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [verifying, setVerifying] = useState(false);
@@ -145,12 +130,9 @@ export default function VerifierPanel({
     setError(null);
 
     try {
-      const payload = credentialData;
       const request: VerifyRequest = {
         credential_type: selectedType,
-        credential_data: (selectedType === 'oid4vp' || selectedType === 'sd-jwt')
-          ? normalizeOid4vpPayload(payload)
-          : payload,
+        credential_data: credentialData,
         use_nfc: selectedType === 'emrtd' ? useNfc : undefined,
         liveness_challenge: requireLiveness ? challenge ?? undefined : undefined,
         require_liveness: requireLiveness,
@@ -429,7 +411,7 @@ export default function VerifierPanel({
           </details>
 
           <Chip
-            label={credentialType}
+            label={selectedType}
             color="primary"
             variant="outlined"
           />

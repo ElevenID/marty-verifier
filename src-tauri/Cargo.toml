@@ -13,7 +13,7 @@ default = ["iaca", "csca", "oid4vp", "sd-jwt", "reporting"]
 # Credential verification standards
 iaca = []           # AAMVA mDL verification (ISO 18013-5)
 csca = []           # ICAO eMRTD verification (ICAO 9303)
-oid4vp = ["dep:marty-oid4vci"]  # OpenID for Verifiable Presentations
+oid4vp = []         # OID4VP conformance vectors
 sd-jwt = []         # SD-JWT Verifiable Credentials
 
 # Hardware features
@@ -67,14 +67,11 @@ marty-reporting.workspace = true
 # Verification crates from marty-core (via workspace)
 marty-verification = { workspace = true, features = ["icao-client"] }
 marty-crypto = { workspace = true, features = ["x509-parsing"] }
-marty-oid4vci = { workspace = true, optional = true }
-
-# HTTP client (for online OID4VP verification fallback)
-reqwest.workspace = true
 
 [build-dependencies]
 tauri-build.workspace = true
 
 [dev-dependencies]
+marty-oid4vci.workspace = true
 marty-verification = { workspace = true, features = ["icao-client"] }
 marty-crypto.workspace = true
