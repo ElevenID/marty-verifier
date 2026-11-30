@@ -51,38 +51,6 @@ pub struct AppConfig {
     /// Open Badge trust policy
     #[serde(default)]
     pub open_badge_trust: OpenBadgeTrustConfig,
-
-    /// OID4VP verification configuration
-    #[serde(default)]
-    pub oid4vp: Oid4vpConfig,
-}
-
-/// OID4VP verifier configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Oid4vpConfig {
-    /// DID or URL used as the verifier identifier (`aud` in VP tokens)
-    pub verifier_id: String,
-    /// URL the wallet should POST the VP response to (response_uri in requests)
-    pub response_uri: String,
-    /// Base URL of the marty-credentials API, used for online VP verification.
-    /// Online scans require a configured endpoint.
-    pub credentials_api_url: Option<String>,
-    /// Bearer token for the marty-credentials API (if required)
-    pub credentials_api_token: Option<String>,
-    /// Timeout for online verification calls (milliseconds)
-    pub online_timeout_ms: u64,
-}
-
-impl Default for Oid4vpConfig {
-    fn default() -> Self {
-        Self {
-            verifier_id: "did:example:marty-verifier".to_string(),
-            response_uri: String::new(),
-            credentials_api_url: None,
-            credentials_api_token: None,
-            online_timeout_ms: 10_000,
-        }
-    }
 }
 
 /// Updater configuration
@@ -234,7 +202,6 @@ impl Default for AppConfig {
             ui_config: UiConfig::default(),
             retention: RetentionConfig::default(),
             open_badge_trust: OpenBadgeTrustConfig::default(),
-            oid4vp: Oid4vpConfig::default(),
         }
     }
 }
@@ -373,8 +340,22 @@ fn path_override(value: Option<OsString>) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::path_override;
+    use super::{path_override, AppConfig};
     use std::{ffi::OsString, path::PathBuf};
+
+    #[test]
+    fn old_oid4vp_settings_are_ignored_on_load_and_omitted_on_save() {
+        let mut old = serde_json::to_value(AppConfig::default()).unwrap();
+        old["oid4vp"] = serde_json::json!({
+            "credentials_api_url": "https://legacy.example.invalid",
+            "credentials_api_token": "retired",
+        });
+        let loaded: AppConfig = serde_json::from_value(old).unwrap();
+        assert!(serde_json::to_value(loaded)
+            .unwrap()
+            .get("oid4vp")
+            .is_none());
+    }
 
     #[test]
     fn path_override_accepts_non_empty_platform_paths() {

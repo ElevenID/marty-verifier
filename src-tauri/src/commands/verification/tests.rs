@@ -2,6 +2,16 @@ use super::liveness::verify_challenge_signature;
 use super::*;
 
 #[test]
+fn raw_presentation_scans_require_a_gateway_transaction() {
+    for label in ["oid4vp", "OID4VP", "sd-jwt", "Sd-JwT", " sd-jwt "] {
+        assert!(
+            matches!(local_scan_type(label), Err(AppError::Verification(message))
+            if message.contains("application-bound Gateway transaction"))
+        );
+    }
+}
+
+#[test]
 fn software_emrtd_verification_uses_the_simple_hardware_path() {
     let hardware_feature = verification_hardware_feature("emrtd", false);
 

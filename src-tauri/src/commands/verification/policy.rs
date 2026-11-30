@@ -43,12 +43,6 @@ fn select_active_policy(
     Ok(policy)
 }
 
-/// The local IPC label selects a protocol adapter, not a credential template.
-/// Normalize it once before entitlement checks, dispatch, policy and reporting.
-pub(super) fn normalize_credential_type(credential_type: &str) -> String {
-    credential_type.to_ascii_lowercase()
-}
-
 /// Project only facts established by a successful protocol adapter. In
 /// particular, request labels, display timestamps, online connectivity and the
 /// placeholder biometric adapters do not prove policy requirements.
@@ -61,9 +55,7 @@ fn verified_policy_input(
     let mut presentation_count = 0;
 
     if result.status == VerificationStatus::Valid {
-        // These adapters verify one credential of the indicated protocol. The
-        // online OID4VP compatibility response has no authenticated credential
-        // type/count evidence, so its request label cannot fill these fields.
+        // Take protocol evidence from the verified adapter details.
         let protocol = if result.emrtd_details.is_some() {
             Some("emrtd")
         } else if result.dtc_details.is_some() {

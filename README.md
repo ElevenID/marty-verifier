@@ -21,10 +21,14 @@ Verification submits that input to the native command using the configured
 presentation policy. When liveness is requested, prepare the challenge and
 complete its steps before submitting the credential. Empty input is rejected.
 
+OID4VP and SD-JWT require an application-bound Gateway transaction. Desktop
+scans for both formats are unavailable until that integration ships. Existing
+`oid4vp` endpoint and token settings are ignored.
+
 ## Features
 
 - **Offline-First**: Operates without network for 72+ hours with local trust anchor cache
-- **Multi-Credential Support**: mDL (ISO 18013-5), eMRTD (ICAO 9303), OID4VP, SD-JWT, DTC, Open Badges 3.0
+- **Multi-Credential Support**: mDL (ISO 18013-5), eMRTD (ICAO 9303), DTC, Open Badges 3.0
 - **Secure Storage**: SQLCipher encrypted database with platform keychain integration
 - **Open-Source Capabilities**: Every capability compiled into the OSS build is available without a license key
 - **Trust Anchor Sync**: AAMVA DTS, ICAO PKD sources with USB import for air-gapped environments

@@ -129,7 +129,7 @@ fn request_case_and_claimed_type_do_not_bypass_policy() {
     selected.required_claims[0].required_value = Some(json!("FRA"));
     for label in ["dtc", "DTC", "DtC"] {
         let mut result = verified_dtc();
-        result.credential_type = normalize_credential_type(label);
+        result.credential_type = crate::commands::verification::local_scan_type(label).unwrap();
         assert_eq!(result.credential_type, "dtc");
         apply_presentation_policy(&selected, &mut result, 1_000);
         assert_eq!(result.status, VerificationStatus::Invalid);

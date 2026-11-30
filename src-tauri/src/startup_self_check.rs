@@ -229,8 +229,6 @@ fn validate_frontend_asset(index: Option<&[u8]>) -> Result<()> {
 
 fn validate_safe_defaults(config: &AppConfig) -> Result<()> {
     if config.update_config.enabled
-        || config.oid4vp.credentials_api_url.is_some()
-        || config.oid4vp.credentials_api_token.is_some()
         || !matches!(
             config.open_badge_trust.policy,
             OpenBadgeTrustPolicy::FailClosed

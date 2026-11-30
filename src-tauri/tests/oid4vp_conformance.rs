@@ -1,16 +1,5 @@
-//! OID4VP 1.0 Final Conformance Tests — Marty Verifier (Tauri app layer).
-//!
-//! These tests exercise the verifier's own JSON wire format: the
-//! `credential_data` JSON object accepted by the `verify_credential` Tauri
-//! command.  They complement the engine-level tests in
-//! `marty-core/marty-oid4vci/tests/oid4vp_conformance.rs` by adding coverage
-//! of the JSON parsing + `VerificationResult` construction layers that live
-//! exclusively in this crate.
-//!
-//! Mock: no Tauri runtime, no `AppState`.  Tests call
-//! `marty_verifier::commands::verification::verify_oid4vp_offline` which
-//! mirrors the offline path of `verify_oid4vp_payload` without the liveness-
-//! check, license-check, and storage plumbing.
+//! Offline holder-proof vectors for the Marty Core OID4VP engine.
+//! The adapter is compiled only into this conformance test.
 //!
 //! This crate owns its hermetic adapter vectors; see fixtures/conformance/README.md.
 //! The retired Integration Python generator is not a regeneration dependency.
@@ -22,7 +11,10 @@
 
 #![cfg(feature = "oid4vp")]
 
-use marty_verifier::commands::verification::{verify_oid4vp_offline, VerificationStatus};
+#[path = "support/oid4vp.rs"]
+mod oid4vp;
+use marty_verifier::commands::verification::VerificationStatus;
+use oid4vp::verify_oid4vp_offline;
 
 // ── Shared fixture corpus ─────────────────────────────────────────────────────
 
@@ -35,7 +27,7 @@ const PRESENTATION_DEFINITION_JSON: &str =
 const PRESENTATION_SUBMISSION_JSON: &str =
     include_str!("fixtures/conformance/presentation_submission.json");
 
-/// Build a `credential_data` JSON string in the format `verify_credential` accepts.
+/// Build a `credential_data` JSON string for the conformance adapter.
 fn credential_data(vp_token: &str, nonce: &str) -> String {
     serde_json::json!({
         "vp_token": vp_token.trim(),
@@ -56,7 +48,7 @@ fn credential_data_with_pd(vp_token: &str, nonce: &str, pd: &str, ps: &str) -> S
 
 // ── §1  JSON Parsing (verifier wire format) ──────────────────────────────────
 
-/// `verify_credential` must return an error when `vp_token` is absent from the
+/// The conformance adapter must return an error when `vp_token` is absent from the
 /// `credential_data` JSON object.
 #[test]
 fn missing_vp_token_field_returns_error() {
