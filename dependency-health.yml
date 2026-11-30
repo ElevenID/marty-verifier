@@ -4,14 +4,14 @@ dependencies:
     ecosystem: rust
     owner: ElevenID
     upstream: https://github.com/RustCrypto
-    current: "Core-owned cms-0.2.3/x509-cert-0.2.5/der-0.7.10/rsa-0.9.10/ed25519-dalek-2.2.0/rand-0.8.7/aes-gcm-0.10.3"
+    current: "Core-owned cms-0.2.3/x509-cert-0.2.5/der-0.7.10/rsa-0.9.10/ed25519-dalek-3.0.0/curve25519-dalek-5.1.0/rand-0.8.7/aes-gcm-0.10.3"
     target: stable-coordinated-signature-3-certificate-stack
     status: watch
     decision: retain
     advisories: [RUSTSEC-2023-0071]
     tracking-issue: https://github.com/ElevenID/marty-verifier/issues/70
-    review-after: 2026-11-23
-    rationale: Re-reviewed 2026-11-16 against primary crates.io release/dependency metadata and RustSec/OSV. Stable RSA 0.10.0 is published and RUSTSEC-2023-0071 identifies it as patched; retained RSA 0.9.10 remains affected. CMS is still stable 0.2.3 with newest 0.3.0-rc.2, whose DER/SPKI 0.8, x509-cert 0.3 and optional RSA 0.10/signature 3 edges require coordinated owner qualification. Retain the current canonical Core-owned family and its public-verification-only RSA boundary while Core issue 361 and Verifier issue 70 qualify the migration; the graph preserves kms-only and existing verification roles. Do not claim no fixed RSA exists, introduce prerelease CMS automatically, remove supported RSA profiles, add local private-key operations, suppress advisories or weaken conformance/audit/deny gates. See docs/dependency-review-2026-11-16.md for exact current sources, compatibility edges, limits and migration ownership. Recheck by 2026-11-23 or earlier on stable CMS or a qualified owner migration; this review-date refresh is not migration qualification or advisory remediation.
+    review-after: 2026-12-06
+    rationale: Reviewed 2026-11-29 against the locked Verifier graph, crates.io CMS, RSA and x509-cert metadata, and the RustSec advisory. The candidate removes Curve25519 4.1.3. Stable RSA 0.10.0 is patched for RUSTSEC-2023-0071, and the lock still selects RSA 0.9.10, CMS 0.2.3 and x509-cert 0.2.5. CMS 0.3.0-rc.2 supports RSA 0.10 through the newer DER and certificate family. Keep the existing public-verification-only RSA boundary while Core issue 361 and Verifier issue 70 qualify JOSE, passport, mdoc, Python and wheel compatibility.
   - package: glib
     ecosystem: rust
     owner: ElevenID
@@ -22,5 +22,5 @@ dependencies:
     decision: fork
     advisories: [GHSA-wrw7-89jp-8q8g]
     tracking-issue: https://github.com/ElevenID/marty-verifier/issues/31
-    review-after: 2026-11-24
-    rationale: Tauri v2 Linux still selects glib 0.18. ElevenID pins only the two-line upstream VariantStrIter fix in https://github.com/ElevenID/gtk-rs-core/commit/e60f1885a5168cb823914130e6bdd0e89ec1787c, retained by immutable compatibility tag elevenid-glib-0.18.5-rustsec-2024-0429; remove it when stable Tauri adopts GTK4/WebKitGTK6 and glib 0.20 or later.
+    review-after: 2026-12-06
+    rationale: Reviewed 2026-11-29 against the lock, published Tauri dependencies and the owned fork tag. The lock selects Tauri 2.12.5, GTK 0.18.2 and the glib 0.18.5 fix at e60f1885a5168cb823914130e6bdd0e89ec1787c. The annotated tag elevenid-glib-0.18.5-rustsec-2024-0429 resolves to that commit. Stable Tauri and tauri-runtime-wry 2.13.0 require gtk ^0.19 and webkit2gtk ^3. Keep the current fork until the replacement Linux runtime and security graph qualify under issue 31.
