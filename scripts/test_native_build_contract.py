@@ -44,6 +44,17 @@ class NativeBuildContractTests(unittest.TestCase):
             self.assertNotIn("name: Build frontend", content)
             self.assertIn("tauri-apps/tauri-action@", content)
 
+    def test_private_push_skips_warming_but_retains_locked_ci(self) -> None:
+        workflow_dir = ROOT / ".github" / "workflows"
+        warming = (workflow_dir / "warm-ci-caches.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "    if: github.event_name == 'workflow_dispatch' || vars.PRIVATE_FORKS_ENABLED != 'true'",
+            warming,
+        )
+        ci = (workflow_dir / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("cargo nextest run --locked --workspace --all-features", ci)
+        self.assertIn("cargo clippy --locked --workspace --all-targets --all-features -- -D warnings", ci)
+
 
 if __name__ == "__main__":
     unittest.main()

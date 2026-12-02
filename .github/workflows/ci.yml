@@ -129,7 +129,7 @@ jobs:
 
       - name: Run clippy
         if: matrix.task == 'clippy'
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
   rust-format:
     name: Rust Formatting
