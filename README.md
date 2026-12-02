@@ -1,6 +1,15 @@
 # Marty Verifier
 
-An on-site credential verification kiosk built with Tauri, designed for edge checkpoint deployments with offline-first operation.
+Marty Verifier is a Tauri desktop kiosk for credential checks at staffed
+checkpoints. It evaluates supported credentials against a configured
+presentation policy using locally available trust material.
+
+- **Run the kiosk.** Choose a Linux, macOS or Windows package from the
+  [desktop releases](https://github.com/ElevenID/marty-verifier/releases).
+- **Contribute.** Start with the [Linux development checks](#development)
+  and the [native build access guide](docs/private-native-builds.md).
+- **Report a security issue.** Use
+  [private vulnerability reporting](https://github.com/ElevenID/marty-verifier/security).
 
 Verification requires an active, locally available presentation policy from the
 lane or deployment profile. The verifier captures that policy for the operation
@@ -27,11 +36,13 @@ scans for both formats are unavailable until that integration ships. Existing
 
 ## Features
 
-- **Offline-First**: Operates without network for 72+ hours with local trust anchor cache
+- **Offline verification** uses locally provisioned trust data. Passport and
+  DTC checks enforce the configured cache age (72 hours by default), package
+  expiry and certificate validity.
 - **Multi-Credential Support**: mDL (ISO 18013-5), eMRTD (ICAO 9303), DTC, Open Badges 3.0
 - **Secure Storage**: SQLCipher encrypted database with platform keychain integration
 - **Open-Source Capabilities**: Every capability compiled into the OSS build is available without a license key
-- **Trust Anchor Sync**: AAMVA DTS, ICAO PKD sources with USB import for air-gapped environments
+- **Trust provisioning** uses signed USB packages for air-gapped environments.
 - **Hardware Tiers**: Simple (camera only) and Complex (NFC, BLE, biometrics, TPM) kiosks
 - **Optional Reporting**: Queue-and-forward reporting with local-only mode option
 
@@ -87,17 +98,21 @@ are private. See [Native build access](docs/private-native-builds.md) for
 authentication, source-cache controls, and local development.
 
 ### Prerequisites
-- Rust 1.87+
-- Node.js 24+
-- pnpm 8+
+
+- Rust from the [repository toolchain pin](rust-toolchain.toml)
+- Node.js 24 and pnpm 9, matching CI
+
+Routine CI runs on Linux. Desktop release workflows qualify the Linux,
+macOS and Windows packages on their target platforms.
 
 ### Development
 
 ```bash
 # Install exact UI dependencies
 pnpm --dir ui install --frozen-lockfile
+pnpm --dir ui test:unit
 
-# Run development server
+# Run the desktop development build
 pnpm --dir ui tauri dev
 ```
 
