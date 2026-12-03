@@ -108,6 +108,11 @@ jobs:
           python scripts/check_crypto_provider_boundary.py < "$metadata"
           MARTY_CRYPTO_METADATA="$metadata" python scripts/test_crypto_provider_boundary.py
 
+      - name: Keep line tables for Linux test diagnostics
+        if: matrix.task == 'tests' && matrix.os == 'ubuntu-24.04'
+        run: |
+          printf '%s\n' CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-tables-only >> "$GITHUB_ENV"
+
       - name: Run tests
         if: matrix.task == 'tests'
         run: cargo nextest run --locked --workspace --all-features
