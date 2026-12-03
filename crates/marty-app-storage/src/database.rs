@@ -519,21 +519,13 @@ impl SecureStorage {
     ) -> Result<Option<crate::PresentationPolicy>, StorageError> {
         self.core
             .with_connection(|conn| {
-                let result = conn.query_row(
+                conn.query_row(
                     "SELECT policy_json FROM presentation_policies WHERE id = ?",
                     [id],
-                    |row| {
-                        let json: String = row.get(0)?;
-                        serde_json::from_str(&json)
-                            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
-                    },
-                );
-
-                match result {
-                    Ok(policy) => Ok(Some(policy)),
-                    Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-                    Err(e) => Err(e.into()),
-                }
+                    decode_presentation_policy,
+                )
+                .optional()
+                .map_err(Into::into)
             })
             .await
     }
@@ -555,11 +547,10 @@ impl SecureStorage {
 
                 let mut stmt = conn.prepare(query)?;
                 let policies = stmt
-                    .query_map(rusqlite::params_from_iter(params.iter()), |row| {
-                        let json: String = row.get(0)?;
-                        serde_json::from_str(&json)
-                            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
-                    })?
+                    .query_map(
+                        rusqlite::params_from_iter(params.iter()),
+                        decode_presentation_policy,
+                    )?
                     .collect::<Result<Vec<_>, _>>()?;
 
                 Ok(policies)
@@ -632,6 +623,13 @@ impl marty_sync::PolicyStorage for SecureStorage {
             .await
             .map_err(|e| marty_sync::SyncError::StorageError(e.to_string()))
     }
+}
+
+fn decode_presentation_policy(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<crate::PresentationPolicy> {
+    let json: String = row.get(0)?;
+    serde_json::from_str(&json).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
 }
 
 fn get_schema_version(conn: &Connection) -> Result<i32, StorageError> {
@@ -793,6 +791,49 @@ mod shared_owner_tests {
                 keyring_core::set_default_store(store);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn policy_reads_distinguish_missing_filtered_and_corrupt_rows() {
+        let _guard = crate::TEST_KEYRING_LOCK.lock().await;
+        let _restore = RestoreStore(keyring_core::get_default_store());
+        keyring_core::set_default_store(keyring_core::mock::Store::new().unwrap());
+        let directory = tempfile::tempdir().unwrap();
+        let app = SecureStorage::new_with_process_local_keyring(directory.path()).unwrap();
+        app.core
+            .with_connection(|conn| {
+                conn.execute(
+                    "INSERT INTO presentation_policies
+                     (id, policy_json, version, synced_at, deployment_profile_id)
+                     VALUES ('broken', '{', 1, '2026-01-01', 'profile-a')",
+                    [],
+                )
+            })
+            .await
+            .unwrap();
+
+        assert!(app
+            .get_presentation_policy("missing")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(app
+            .get_presentation_policies(Some("profile-b"))
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(matches!(
+            app.get_presentation_policy("broken").await,
+            Err(StorageError::Database(
+                rusqlite::Error::ToSqlConversionFailure(_)
+            ))
+        ));
+        assert!(matches!(
+            app.get_presentation_policies(Some("profile-a")).await,
+            Err(StorageError::Database(
+                rusqlite::Error::ToSqlConversionFailure(_)
+            ))
+        ));
     }
 
     #[tokio::test]
