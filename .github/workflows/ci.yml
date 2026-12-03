@@ -21,7 +21,7 @@ permissions:
 jobs:
   dependency-automation-contract:
     name: Dependency Automation Contract
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-24.04", "macos-latest", "windows-latest"]' || '["ubuntu-24.04"]') }}
         task: [tests, clippy]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -78,7 +78,7 @@ jobs:
           version: v0.16.0
 
       - name: Install dependencies (Ubuntu)
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-24.04'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
@@ -117,7 +117,7 @@ jobs:
         run: cargo test --locked -p marty-sync --features serde_json/arbitrary_precision,serde_json/raw_value
 
       - name: Check portable policy HTTP consumer
-        if: matrix.task == 'tests' && matrix.os == 'ubuntu-latest'
+        if: matrix.task == 'tests' && matrix.os == 'ubuntu-24.04'
         run: |
           rustup target add wasm32-unknown-unknown
           cargo check --locked --target wasm32-unknown-unknown -p marty-sync --no-default-features --lib
@@ -133,7 +133,7 @@ jobs:
 
   rust-format:
     name: Rust Formatting
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
@@ -144,7 +144,7 @@ jobs:
 
   security:
     name: Security Audit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -167,7 +167,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cargo/bin/cargo-audit
-          key: ${{ runner.os }}-cargo-audit
+          key: ${{ runner.os }}-ubuntu24.04-cargo-audit
 
       - name: Install cargo-audit
         run: |
@@ -191,7 +191,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cargo/bin/cargo-deny
-          key: ${{ runner.os }}-cargo-deny
+          key: ${{ runner.os }}-ubuntu24.04-cargo-deny
 
       - name: Install cargo-deny
         run: |
@@ -208,7 +208,7 @@ jobs:
 
   test-frontend-unit:
     name: Frontend Unit Tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: ui
@@ -242,7 +242,7 @@ jobs:
 
   test-frontend-e2e:
     name: Frontend E2E Tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: ui
@@ -267,7 +267,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+          key: playwright-chromium-ubuntu24.04-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
 
       - name: Install Playwright
         if: steps.playwright-cache.outputs.cache-hit != 'true'
@@ -291,7 +291,7 @@ jobs:
     name: CI Gate
     if: always()
     needs: [dependency-automation-contract, test-rust, rust-format, security, test-frontend-unit, test-frontend-e2e]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       actions: read
       contents: read
