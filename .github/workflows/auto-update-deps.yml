@@ -23,7 +23,7 @@ jobs:
       contents: write # Push only the dedicated automation branch.
       issues: write # Record one bounded, deduplicated failure issue.
       pull-requests: write # Open one draft proposal; maintainers approve its workflow runs.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

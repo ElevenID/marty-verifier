@@ -26,7 +26,7 @@ env:
 jobs:
   validate-release-source:
     name: Validate immutable release source
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       actions: read # Read the exact successful preparation run and its evidence artifact.
@@ -303,7 +303,7 @@ jobs:
     needs:
       - validate-release-source
       - build-tauri
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

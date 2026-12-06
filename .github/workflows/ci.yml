@@ -21,7 +21,7 @@ permissions:
 jobs:
   dependency-automation-contract:
     name: Dependency Automation Contract
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -35,8 +35,8 @@ jobs:
           python scripts/test_private_forks.py
 
   test-rust:
-    name: Rust ${{ matrix.task }} (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: Rust ${{ matrix.task }} (ubuntu-26.04)
+    runs-on: ubuntu-26.04
     env:
       CARGO_INCREMENTAL: 0
       RUSTC_WRAPPER: ${{ vars.PRIVATE_FORKS_ENABLED != 'true' && 'sccache' || '' }}
@@ -45,7 +45,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-24.04", "macos-latest", "windows-latest"]' || '["ubuntu-24.04"]') }}
         task: [tests, clippy]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -78,7 +77,6 @@ jobs:
           version: v0.16.0
 
       - name: Install dependencies (Ubuntu)
-        if: matrix.os == 'ubuntu-24.04'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
@@ -109,7 +107,7 @@ jobs:
           MARTY_CRYPTO_METADATA="$metadata" python scripts/test_crypto_provider_boundary.py
 
       - name: Keep line tables for Linux test diagnostics
-        if: matrix.task == 'tests' && matrix.os == 'ubuntu-24.04'
+        if: matrix.task == 'tests'
         run: |
           printf '%s\n' CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-tables-only >> "$GITHUB_ENV"
 
@@ -122,7 +120,7 @@ jobs:
         run: cargo test --locked -p marty-sync --features serde_json/arbitrary_precision,serde_json/raw_value
 
       - name: Check portable policy HTTP consumer
-        if: matrix.task == 'tests' && matrix.os == 'ubuntu-24.04'
+        if: matrix.task == 'tests'
         run: |
           rustup target add wasm32-unknown-unknown
           cargo check --locked --target wasm32-unknown-unknown -p marty-sync --no-default-features --lib
@@ -138,7 +136,7 @@ jobs:
 
   rust-format:
     name: Rust Formatting
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
@@ -149,7 +147,7 @@ jobs:
 
   security:
     name: Security Audit
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -220,7 +218,7 @@ jobs:
 
   test-frontend-unit:
     name: Frontend Unit Tests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     defaults:
       run:
         working-directory: ui
@@ -254,7 +252,7 @@ jobs:
 
   test-frontend-e2e:
     name: Frontend E2E Tests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     defaults:
       run:
         working-directory: ui
@@ -279,7 +277,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-ubuntu24.04-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+          key: playwright-chromium-ubuntu26.04-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
 
       - name: Install Playwright
         if: steps.playwright-cache.outputs.cache-hit != 'true'
@@ -303,7 +301,7 @@ jobs:
     name: CI Gate
     if: always()
     needs: [dependency-automation-contract, test-rust, rust-format, security, test-frontend-unit, test-frontend-e2e]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       actions: read
       contents: read
