@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [tests, clippy]
+        task: [tests, clippy, portable]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -77,6 +77,7 @@ jobs:
           version: v0.16.0
 
       - name: Install dependencies (Ubuntu)
+        if: matrix.task != 'portable'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
@@ -99,6 +100,7 @@ jobs:
         run: python "$GITHUB_WORKSPACE/.github/scripts/private-forks.py" fetch --manifest-path "$GITHUB_WORKSPACE/Cargo.toml"
 
       - name: Verify resolved crypto provider and public types
+        if: matrix.task == 'tests'
         shell: bash
         run: |
           metadata="$RUNNER_TEMP/verifier-crypto-metadata.json"
@@ -107,7 +109,7 @@ jobs:
           MARTY_CRYPTO_METADATA="$metadata" python scripts/test_crypto_provider_boundary.py
 
       - name: Keep line tables for Linux test diagnostics
-        if: matrix.task == 'tests'
+        if: matrix.task != 'clippy'
         run: |
           printf '%s\n' CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-tables-only >> "$GITHUB_ENV"
 
@@ -120,7 +122,7 @@ jobs:
         run: cargo test --locked -p marty-sync --features serde_json/arbitrary_precision,serde_json/raw_value
 
       - name: Check portable policy HTTP consumer
-        if: matrix.task == 'tests'
+        if: matrix.task == 'portable'
         run: |
           rustup target add wasm32-unknown-unknown
           cargo check --locked --target wasm32-unknown-unknown -p marty-sync --no-default-features --lib
