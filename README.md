@@ -409,6 +409,13 @@ outside CI. Its JSON/HTML reports and Vitest's JSON report remain under
 These commands replace the standalone test-watch launcher; native desktop and
 hardware qualification still require their own test environments.
 
+On Ubuntu 26.04 AMD64 CI, ordinary PRs limited to TypeScript or CSS under
+`ui/src/` or TypeScript under `ui/playwright/` run the production UI build and
+browser tests without rebuilding Rust. The protected merge queue runs full CI
+for frontend changes. Edits to existing Markdown under `docs/` or the root
+`README.md` skip the unrelated UI and Rust builds. Dependency, security and
+workflow contract checks still run.
+
 ### Code Quality
 
 ```bash
