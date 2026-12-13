@@ -117,16 +117,16 @@ jobs:
         if: matrix.task == 'tests'
         run: cargo nextest run --locked --workspace --all-features
 
-      - name: Preserve signed USB JSON across consumer features
-        if: matrix.task == 'tests'
-        run: cargo test --locked -p marty-sync --features serde_json/arbitrary_precision,serde_json/raw_value
-
       - name: Check portable policy HTTP consumer
         if: matrix.task == 'portable'
         run: |
           rustup target add wasm32-unknown-unknown
           cargo check --locked --target wasm32-unknown-unknown -p marty-sync --no-default-features --lib
           cargo test --locked -p marty-sync --no-default-features --lib
+
+      - name: Preserve signed USB JSON across consumer features
+        if: matrix.task == 'portable'
+        run: cargo test --locked -p marty-sync --features serde_json/arbitrary_precision,serde_json/raw_value
 
       - name: Retain Rust documentation tests
         if: matrix.task == 'tests'
