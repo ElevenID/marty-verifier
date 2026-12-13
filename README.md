@@ -508,10 +508,9 @@ Users can disable auto-updates in Settings.
 - SHA-256 checksums, SBOM, and GitHub build-provenance attestation are published with each release
 - Supports Windows 10+
 
-**Linux:**
-- AppImage (universal) from GitHub Releases
-- .deb package for Debian/Ubuntu
-- Tested on Ubuntu 20.04+
+**Linux AMD64:**
+- AppImage and Debian package from [GitHub Releases](https://github.com/ElevenID/marty-verifier/releases)
+- Current Linux CI and release builds use Ubuntu 26.04 LTS AMD64.
 
 ## License
 
