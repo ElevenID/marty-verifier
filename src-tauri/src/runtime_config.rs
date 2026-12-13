@@ -75,6 +75,19 @@ impl RuntimeConfig {
         inner.lane = Some(lane);
     }
 
+    /// Replace an authoritative device assignment atomically. Missing fields
+    /// clear earlier assignments, including their organization and policy.
+    pub async fn replace_device_configuration(
+        &self,
+        profile: Option<DeploymentProfile>,
+        lane: Option<Lane>,
+    ) {
+        let mut inner = self.inner.write().await;
+        inner.deployment_profile = profile;
+        inner.lane = lane;
+        inner.active_policy_id = None;
+    }
+
     /// Get current network mode
     pub async fn get_network_mode(&self) -> NetworkMode {
         let inner = self.inner.read().await;
@@ -161,6 +174,8 @@ impl Default for RuntimeConfig {
 pub struct ConfigSnapshot {
     pub device_id: Option<String>,
     pub deployment_profile_id: Option<String>,
+    pub organization_id: Option<String>,
+    pub presentation_policy_ids: Vec<String>,
     pub lane_id: Option<String>,
     pub update_policy: Option<UpdatePolicy>,
     pub network_mode: String,
@@ -197,6 +212,15 @@ impl RuntimeConfig {
         ConfigSnapshot {
             device_id: inner.device_id.clone(),
             deployment_profile_id: inner.deployment_profile.as_ref().map(|p| p.id.clone()),
+            organization_id: inner
+                .deployment_profile
+                .as_ref()
+                .and_then(|p| p.organization_id.clone()),
+            presentation_policy_ids: inner
+                .deployment_profile
+                .as_ref()
+                .map(|p| p.presentation_policy_ids.clone())
+                .unwrap_or_default(),
             lane_id: inner.lane.as_ref().map(|l| l.id.clone()),
             update_policy: inner
                 .deployment_profile
@@ -235,6 +259,7 @@ mod tests {
         // Apply profile
         let profile = DeploymentProfile {
             id: "profile-1".to_string(),
+            organization_id: Some("organization-1".into()),
             name: "Test Profile".to_string(),
             site_id: Some("site-1".to_string()),
             network_mode: NetworkMode::Hybrid,
@@ -258,9 +283,10 @@ mod tests {
             operator_biometric_authentication_required: true,
             audit_all_events: true,
             default_presentation_policy_id: Some("profile-policy".into()),
+            presentation_policy_ids: vec!["profile-policy".into(), "lane-policy".into()],
         };
 
-        config.apply_deployment_profile(profile).await;
+        config.apply_deployment_profile(profile.clone()).await;
 
         // Verify applied
         assert_eq!(
@@ -268,6 +294,10 @@ mod tests {
             Some("profile-1".to_string())
         );
         assert_eq!(config.get_offline_cache_ttl_hours().await, 48);
+        assert_eq!(
+            config.snapshot().await.organization_id.as_deref(),
+            Some("organization-1")
+        );
         assert!(config.is_operator_biometric_authentication_required().await);
 
         let ux = config.get_ux_config().await.unwrap();
@@ -320,5 +350,28 @@ mod tests {
             config.snapshot().await.active_policy_id.as_deref(),
             Some("profile-policy")
         );
+
+        // A reassignment cannot retain the previous lane, tenant, or defaults.
+        let mut legacy_profile = profile;
+        legacy_profile.id = "profile-2".into();
+        legacy_profile.organization_id = None;
+        legacy_profile.default_presentation_policy_id = None;
+        config
+            .replace_device_configuration(Some(legacy_profile), None)
+            .await;
+        let reassigned = config.snapshot().await;
+        assert_eq!(
+            reassigned.deployment_profile_id.as_deref(),
+            Some("profile-2")
+        );
+        assert!(reassigned.organization_id.is_none());
+        assert!(reassigned.lane_id.is_none());
+        assert!(reassigned.active_policy_id.is_none());
+
+        config.replace_device_configuration(None, None).await;
+        let unassigned = config.snapshot().await;
+        assert!(unassigned.deployment_profile_id.is_none());
+        assert!(unassigned.organization_id.is_none());
+        assert!(unassigned.active_policy_id.is_none());
     }
 }

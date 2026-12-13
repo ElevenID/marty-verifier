@@ -86,6 +86,7 @@ fn verify_local_presentation(
         revocation_status: RevocationStatus::Unknown,
         verified_at: chrono::Utc::now().to_rfc3339(),
         warnings,
+        certificate_policy: None,
         emrtd_details: None,
         dtc_details: None,
         open_badge_details: None,

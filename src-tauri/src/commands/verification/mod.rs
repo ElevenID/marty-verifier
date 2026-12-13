@@ -6,11 +6,10 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Duration, Utc};
 use marty_app_storage::OpenBadgeVerificationMethod;
-use marty_secure_storage::{
-    OpenBadgeTrustRecord, TrustAnchorRecord, TrustAnchorType as CoreTrustAnchorType,
-    TrustPackageProvenance,
+use marty_secure_storage::{OpenBadgeTrustRecord, TrustPackageProvenance};
+use marty_verification::certificate_policy::{
+    CertificatePolicyProvenance, ResolvedCertificatePolicy,
 };
-use marty_verification::chip_io::{verify_from_reader, MockPassportReader};
 use marty_verification::open_badges::{
     detect_version as detect_open_badges_version, is_retired_ob2, ArtifactProvenance,
     AuthenticatedStatusList, DocumentStore, OpenBadgesVersion, StatusAuthorityProvenance,
@@ -331,6 +330,10 @@ pub struct VerificationResult {
     pub disclosed_claims: serde_json::Value,
     /// Trust chain status
     pub trust_chain: TrustChainStatus,
+    /// Exact owner profile, effective certificate policy, and material applied
+    /// by a successful governed certificate verification.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub certificate_policy: Option<CertificatePolicyProvenance>,
     /// Revocation status
     pub revocation_status: RevocationStatus,
     /// Timestamp of verification
@@ -559,7 +562,9 @@ pub async fn verify_credential(
     }
     // Hold the chosen policy value for the entire operation. A later sync or
     // lane change must not silently change the policy applied to these facts.
-    let active_policy = load_active_policy(state.inner()).await?;
+    let is_online = *state.is_online.read().await;
+    let (active_policy, policy_configuration) =
+        load_active_policy(state.inner(), &request.credential_type, is_online).await?;
 
     tracing::info!(
         credential_type = %request.credential_type,
@@ -629,14 +634,43 @@ pub async fn verify_credential(
     let verification_id = uuid::Uuid::new_v4().to_string();
 
     // Check online status
-    let is_online = *state.is_online.read().await;
-
-    if matches!(request.credential_type.as_str(), "emrtd" | "dtc") {
-        state.sync_engine.ensure_csca_cache_fresh().await?;
-    }
+    let certificate_policy = if matches!(request.credential_type.as_str(), "emrtd" | "dtc") {
+        Some(
+            load_active_certificate_policy(
+                state.inner(),
+                active_policy.certificate_trust_profile_id()?,
+                &policy_configuration,
+                is_online,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
+    let verification_time = time::OffsetDateTime::now_utc();
     let mut result = match request.credential_type.as_str() {
-        "emrtd" => verify_emrtd_payload(&request, &state, is_online).await?,
-        "dtc" => verify_dtc_payload(&request, &state, is_online).await?,
+        "emrtd" => {
+            verify_emrtd_payload(
+                &request,
+                certificate_policy.as_ref().ok_or_else(|| {
+                    AppError::Config("Certificate policy resolution did not complete".into())
+                })?,
+                is_online,
+                verification_time,
+            )
+            .await?
+        }
+        "dtc" => {
+            verify_dtc_payload(
+                &request,
+                certificate_policy.as_ref().ok_or_else(|| {
+                    AppError::Config("Certificate policy resolution did not complete".into())
+                })?,
+                is_online,
+                verification_time,
+            )
+            .await?
+        }
         "open-badge" => verify_open_badge_payload(&request, &state, is_online).await?,
         _ => unsupported_result(&request, "Unsupported credential type"),
     };
@@ -679,7 +713,7 @@ pub async fn verify_credential(
 
     let evaluation_time = u64::try_from(Utc::now().timestamp())
         .map_err(|_| AppError::Verification("Policy evaluation clock is invalid".into()))?;
-    apply_presentation_policy(&active_policy, &mut result, evaluation_time);
+    apply_selected_presentation_policy(&active_policy, &mut result, evaluation_time);
 
     // Store verification event
     result.verification_id = verification_id.clone();
@@ -788,6 +822,7 @@ fn unsupported_result(request: &VerifyRequest, reason: &str) -> VerificationResu
         revocation_status: RevocationStatus::Unknown,
         verified_at: chrono::Utc::now().to_rfc3339(),
         warnings: vec![reason.to_string()],
+        certificate_policy: None,
         emrtd_details: None,
         dtc_details: None,
         open_badge_details: None,

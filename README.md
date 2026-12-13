@@ -18,12 +18,17 @@ Missing policies and unsupported inline request policies fail closed. Protocol
 labels are normalized before capability checks and dispatch; they cannot stand
 in for authenticated credential-template identities.
 
-The current native adapters provide verified credential claims and issuer facts,
-but do not prove a selected trust-profile identity, holder binding, credential
-or presentation issue time, or a live revocation retrieval. Policies requiring
-that unavailable evidence are rejected with Core's policy reasons. Cached status
+The passport adapter binds certificate verification to the selected
+owner TrustProfile and returns its exact provenance. Its canonical owner
+PresentationPolicy is evaluated by Core using authenticated adapter facts.
+Configured holder proofs, catalog-template identity, or freshness/status evidence
+that the local adapter cannot establish are rejected explicitly. Cached status
 can still identify a revoked credential; network connectivity and local display
 timestamps never satisfy freshness or live-check requirements.
+See [governed certificate trust](docs/governed-certificate-trust.md) for the
+supported owner-policy form, deployment bootstrap boundary, and migration.
+Canonical `ICAO_DTC` scans are unavailable: that public format requires ASN.1 DER
+`DTCContentInfo`, while the existing DTC helper accepts a legacy JSON format.
 
 The verification panel accepts pasted credential data or QR contents. Start
 Verification submits that input to the native command using the configured
@@ -36,13 +41,14 @@ scans for both formats are unavailable until that integration ships. Existing
 
 ## Features
 
-- **Offline verification** uses locally provisioned trust data. Passport and
-  DTC checks enforce the configured cache age (72 hours by default), package
-  expiry and certificate validity.
-- **Multi-Credential Support**: mDL (ISO 18013-5), eMRTD (ICAO 9303), DTC, Open Badges 3.0
+- **Offline verification** uses authenticated owner policy snapshots for passport
+  scans, bounded by the deployment's cache TTL and the selected profile's
+  certificate and evidence rules.
+- **Multi-Credential Support**: mDL (ISO 18013-5), eMRTD (ICAO 9303), Open Badges 3.0
 - **Secure Storage**: SQLCipher encrypted database with platform keychain integration
 - **Open-Source Capabilities**: Every capability compiled into the OSS build is available without a license key
-- **Trust provisioning** uses signed USB packages for air-gapped environments.
+- **Trust provisioning** uses authenticated selected profiles for passport
+  verification and signed USB packages for trust-store imports.
 - **Hardware Tiers**: Simple (camera only) and Complex (NFC, BLE, biometrics, TPM) kiosks
 - **Optional Reporting**: Queue-and-forward reporting with local-only mode option
 
@@ -82,7 +88,7 @@ marty-verifier/
 
 ### Simple Kiosk
 - Camera for QR code scanning
-- Basic mDL/DTC/Open Badge verification
+- Basic mDL/Open Badge verification
 - No biometrics
 
 ### Complex Kiosk
@@ -163,12 +169,16 @@ pnpm --dir ui tauri build --features "iaca,csca,oid4vp,sd-jwt,biometrics,reporti
 
 The `marty-sync` crate has an opt-in `demo-fixtures` feature for native release
 qualification. It emits reviewed, time-bounded signed public vectors without
-creating or loading credential or trust-package private keys. The DTC lane
-verifies the signed USB package and DTC chain. The eMRTD lane verifies its real
+creating or loading credential or trust-package private keys. The legacy JSON DTC
+fixture tool verifies the signed USB package and its legacy DTC chain; it does
+not establish conformance to the public `ICAO_DTC` wire format. The eMRTD lane verifies its real
 EF.SOD, DSC chain and data groups, plus DG-tampered denial, before emitting
 the artifacts. Refresh the vectors through remote custody before they expire.
 Repeated runs emit the same synthetic signed vectors; they do not create a new
 trust-package sequence.
+Native eMRTD scans of these vectors also require a provisioned deployment and the
+selected canonical owner policy/profile described in the migration guide.
+The JSON DTC fixture cannot satisfy a canonical `ICAO_DTC` policy and is rejected.
 
 ```bash
 cargo build -p marty-sync --features demo-fixtures --bin marty-demo-fixtures
@@ -342,10 +352,11 @@ distinct next operational signer. The recovery key id cannot change after it is
 first committed, and an unauthorized signer or recovery change leaves all trust
 state untouched.
 
-Passport and DTC verification consume this same governed store. They reject a
-cache that has never synchronized, is future-dated, exceeds
-`max_offline_hours`, has passed its signed package expiry, or contains a trust
-record outside its certificate validity window.
+Passport scans obtain certificate authority from the active canonical
+PresentationPolicy's selected owner TrustProfile. Offline use requires bounded
+authenticated policy/profile snapshots and an explicit owner response showing no
+issuer-relationship obligations. Signed USB imports alone do not establish this
+selection; see the [migration guide](docs/governed-certificate-trust.md).
 
 ## Offline Audit Delivery
 

@@ -157,6 +157,7 @@ impl AppState {
         // Try to get the stored device configuration
         match self.storage.get_device_config().await {
             Ok(Some((device_id, profile_id, lane_id))) => {
+                self.runtime_config.set_device_id(device_id.clone()).await;
                 tracing::info!(
                     device_id = %device_id,
                     profile_id = ?profile_id,

@@ -40,6 +40,18 @@ fn policy(id: &str) -> PresentationPolicy {
     }
 }
 
+#[test]
+fn unsupported_requirement_level_profile_selection_is_rejected() {
+    for field in ["credential_requirements", "alternative_requirements"] {
+        let mut document = serde_json::to_value(policy("global-policy")).unwrap();
+        document["trust_profile_id"] = json!("global-profile");
+        document[field] = json!([{"trust_profile_id": "requirement-profile"}]);
+        let error = serde_json::from_value::<PresentationPolicy>(document).unwrap_err();
+        assert!(error.to_string().contains("unknown field"));
+        assert!(error.to_string().contains(field));
+    }
+}
+
 /// Facts at the successful protocol-adapter boundary, before policy evaluation.
 fn verified_dtc() -> VerificationResult {
     let request: VerifyRequest = serde_json::from_value(json!({
@@ -65,6 +77,70 @@ fn verified_dtc() -> VerificationResult {
         error_codes: Vec::new(),
     });
     result
+}
+
+fn certificate_provenance(id: &str) -> CertificatePolicyProvenance {
+    CertificatePolicyProvenance {
+        profile: ProfileReference {
+            id: id.into(),
+            version: "a".repeat(64),
+            content_digest: format!("sha256:{}", "a".repeat(64)),
+        },
+        organization_id: "organization-1".into(),
+        purpose: "CREDENTIAL_ISSUER".into(),
+        policy_digest: format!("sha256:{}", "b".repeat(64)),
+        material_digest: format!("sha256:{}", "c".repeat(64)),
+    }
+}
+
+#[test]
+fn successful_certificate_result_must_match_the_exact_resolved_provenance() {
+    let expected = certificate_provenance("selected-profile");
+    assert_eq!(
+        validated_certificate_provenance(true, true, Some(expected.clone()), &expected).unwrap(),
+        Some(expected.clone())
+    );
+    assert!(validated_certificate_provenance(true, true, None, &expected).is_err());
+    let mut changed_material = expected.clone();
+    changed_material.material_digest = format!("sha256:{}", "d".repeat(64));
+    assert!(
+        validated_certificate_provenance(true, true, Some(changed_material), &expected).is_err()
+    );
+    assert!(validated_certificate_provenance(
+        true,
+        true,
+        Some(certificate_provenance("other-profile")),
+        &expected
+    )
+    .is_err());
+    assert_eq!(
+        validated_certificate_provenance(false, true, Some(expected.clone()), &expected).unwrap(),
+        None
+    );
+    assert_eq!(
+        validated_certificate_provenance(true, false, Some(expected.clone()), &expected).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn presentation_policy_uses_actual_verified_profile_identity() {
+    let mut selected = policy("active");
+    selected.trust_profile_id = Some("selected-profile".into());
+    let mut result = verified_dtc();
+    assert!(errors(&selected, &result).contains(&PolicyErrorCode::IssuerNotTrusted));
+    result.certificate_policy = Some(certificate_provenance("selected-profile"));
+    assert!(!errors(&selected, &result).contains(&PolicyErrorCode::IssuerNotTrusted));
+    result.certificate_policy = Some(certificate_provenance("other-profile"));
+    assert!(errors(&selected, &result).contains(&PolicyErrorCode::IssuerNotTrusted));
+    result.certificate_policy = Some(certificate_provenance("selected-profile"));
+    result.trust_chain.valid = false;
+    assert!(errors(&selected, &result).contains(&PolicyErrorCode::IssuerNotTrusted));
+    result.trust_chain.valid = true;
+    result.status = VerificationStatus::Invalid;
+    let facts = verified_policy_input(&result, 1_000);
+    assert!(!facts.trust_profile_verified);
+    assert!(facts.trust_profile_id.is_none());
 }
 
 fn errors(policy: &PresentationPolicy, result: &VerificationResult) -> Vec<PolicyErrorCode> {

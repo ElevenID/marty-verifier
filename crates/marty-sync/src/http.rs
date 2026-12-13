@@ -19,6 +19,32 @@ impl SyncHttpClient {
         }
     }
 
+    /// Policy documents must come from the configured owner, not a redirect.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn new_governed(endpoint: String, access_token: String) -> Result<Self, SyncError> {
+        let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|error| SyncError::NetworkError(error.to_string()))?;
+        Ok(Self {
+            client,
+            endpoint,
+            access_token,
+        })
+    }
+
+    // The browser's fetch transport does not expose the native no-redirect
+    // control. Do not silently weaken the owner binding in portable consumers.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn new_governed(
+        _endpoint: String,
+        _access_token: String,
+    ) -> Result<Self, SyncError> {
+        Err(SyncError::NetworkError(
+            "Governed certificate profile synchronization requires the native verifier".into(),
+        ))
+    }
+
     fn request(&self, method: Method, path: &[&str]) -> Result<RequestBuilder, SyncError> {
         let mut url =
             Url::parse(&self.endpoint).map_err(|e| SyncError::NetworkError(e.to_string()))?;
@@ -73,6 +99,44 @@ impl SyncHttpClient {
             .map_err(|e| SyncError::ParseError(e.to_string()))
     }
 
+    /// Preserve the owner document for Core's duplicate-member validation.
+    pub(crate) async fn get_document(
+        &self,
+        path: &[&str],
+        operation: &str,
+    ) -> Result<String, SyncError> {
+        const MAX_DOCUMENT_BYTES: u64 = 2 * 1024 * 1024;
+        let response = self
+            .request(Method::GET, path)?
+            .send()
+            .await
+            .map_err(|error| SyncError::NetworkError(error.to_string()))?;
+        if !response.status().is_success() {
+            return Err(SyncError::HttpError(
+                response.status().as_u16(),
+                format!("Failed to fetch {operation}: {}", response.status()),
+            ));
+        }
+        if response
+            .content_length()
+            .is_some_and(|length| length > MAX_DOCUMENT_BYTES)
+        {
+            return Err(SyncError::ParseError(
+                "Owner document exceeds supported document size".into(),
+            ));
+        }
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| SyncError::NetworkError(error.to_string()))?;
+        if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+            return Err(SyncError::ParseError(
+                "Owner document exceeds supported document size".into(),
+            ));
+        }
+        String::from_utf8(bytes.to_vec()).map_err(|error| SyncError::ParseError(error.to_string()))
+    }
+
     pub(crate) async fn is_available(&self, path: &[&str]) -> bool {
         let Ok(request) = self.request(Method::HEAD, path) else {
             return false;
@@ -88,25 +152,40 @@ impl SyncHttpClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{PolicySyncProvider, ProfileSyncProvider};
+    use crate::{
+        GovernedPolicySyncProvider, PolicySyncProvider, ProfileSyncProvider,
+        TrustProfileSyncProvider,
+    };
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     async fn serve(status: &str, body: &str) -> (String, tokio::task::JoinHandle<String>) {
+        let (endpoint, requests) = serve_responses(&[(status, body)]).await;
+        let request = tokio::spawn(async move { requests.await.unwrap().remove(0) });
+        (endpoint, request)
+    }
+
+    async fn serve_responses(
+        responses: &[(&str, &str)],
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}/prefix/", listener.local_addr().unwrap());
-        let response = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        let responses: Vec<_> = responses.iter().map(|(status, body)| format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())).collect();
         let task = tokio::spawn(async move {
             tokio::time::timeout(std::time::Duration::from_secs(5), async move {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let mut bytes = Vec::new();
-                while !bytes.ends_with(b"\r\n\r\n") {
-                    let mut byte = [0];
-                    stream.read_exact(&mut byte).await.unwrap();
-                    bytes.push(byte[0]);
-                    assert!(bytes.len() < 8192);
+                let mut requests = Vec::new();
+                for response in responses {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let mut bytes = Vec::new();
+                    while !bytes.ends_with(b"\r\n\r\n") {
+                        let mut byte = [0];
+                        stream.read_exact(&mut byte).await.unwrap();
+                        bytes.push(byte[0]);
+                        assert!(bytes.len() < 8192);
+                    }
+                    stream.write_all(response.as_bytes()).await.unwrap();
+                    requests.push(String::from_utf8(bytes).unwrap());
                 }
-                stream.write_all(response.as_bytes()).await.unwrap();
-                String::from_utf8(bytes).unwrap()
+                requests
             })
             .await
             .expect("local HTTP exchange timed out")
@@ -288,5 +367,70 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn certificate_profile_uses_authenticated_owner_route_and_checks_tenant() {
+        let body = r#"{"id":"profile-a","organization_id":"org-a","status":"active"}"#;
+        let (endpoint, requests) = serve_responses(&[("200 OK", body), ("200 OK", "[]")]).await;
+        let provider = TrustProfileSyncProvider::new(endpoint, "fixture-token".into()).unwrap();
+        let profile = provider.fetch_selected("org-a", "profile-a").await.unwrap();
+        assert_eq!(profile.profile_id(), "profile-a");
+        assert_eq!(profile.document(), body);
+        let requests = requests.await.unwrap();
+        for request in &requests {
+            assert_auth(request);
+        }
+        assert!(requests[0].starts_with("GET /prefix/v1/trust-profiles/profile-a HTTP/1.1"));
+        assert!(requests[1].starts_with("GET /prefix/v1/trust-profiles/profile-a/issuers HTTP/1.1"));
+
+        let (endpoint, request) = serve("200 OK", body).await;
+        let provider = TrustProfileSyncProvider::new(endpoint, "fixture-token".into()).unwrap();
+        assert!(provider.fetch_selected("org-b", "profile-a").await.is_err());
+        request.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn unsupported_or_denied_issuer_relationships_cannot_keep_an_old_cache() {
+        let profile = r#"{"id":"profile-a","organization_id":"org-a","status":"active"}"#;
+        for (status, body) in [
+            ("200 OK", r#"[{"issuer_id":"restricted"}]"#),
+            ("200 OK", "{}"),
+            ("403 Forbidden", ""),
+        ] {
+            let (endpoint, requests) =
+                serve_responses(&[("200 OK", profile), (status, body)]).await;
+            let provider = TrustProfileSyncProvider::new(endpoint, "fixture-token".into()).unwrap();
+            let error = provider
+                .fetch_selected("org-a", "profile-a")
+                .await
+                .unwrap_err();
+            assert!(TrustProfileSyncProvider::invalidates_cache(&error));
+            let requests = requests.await.unwrap();
+            assert_eq!(requests.len(), 2);
+            for request in &requests {
+                assert_auth(request);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn canonical_selected_policy_uses_current_authenticated_owner_route() {
+        let body = include_str!("../tests/fixtures/canonical-passport-policy.json");
+        let (endpoint, request) = serve("200 OK", body).await;
+        let provider = GovernedPolicySyncProvider::new(endpoint, "fixture-token".into()).unwrap();
+        let selected = provider
+            .fetch_selected(
+                "00000000-0000-0000-0000-000000000002",
+                "00000000-0000-0000-0000-000000000001",
+            )
+            .await
+            .unwrap();
+        assert!(selected.resolve_for_certificate("emrtd").is_ok());
+        let request = request.await.unwrap();
+        assert_auth(&request);
+        assert!(request.starts_with(
+            "GET /prefix/v1/presentation-policies/00000000-0000-0000-0000-000000000001 HTTP/1.1"
+        ));
     }
 }
