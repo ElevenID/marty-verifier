@@ -1,399 +1,176 @@
-name: CI
+# Temporary validation branch only. Do not copy into the feature branch.
+# Replace the candidate placeholder with the immutable client commit before dispatch.
+name: Focused certval client dependency validation
 
 on:
-  pull_request:
-    branches: [main]
-  merge_group:
-    types: [checks_requested]
   workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.merge_group.head_sha || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  CARGO_TERM_COLOR: always
-  RUST_BACKTRACE: 1
+  push:
+    branches: [ci/certval-upstream-validation-20261215]
 
 permissions:
-  contents: read # Every CI job only reads repository contents.
+  contents: read
 
 jobs:
-  dependency-automation-contract:
-    name: Dependency Automation Contract
+  locked-resolver-and-boundaries:
+    if: ${{ github.repository == 'ElevenID/marty-verifier' }}
     runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Validate dependency and release automation
-        run: |
-          python scripts/test_update_core_dependencies.py
-          python scripts/test_crypto_provider_boundary.py
-          python scripts/test_stable_tag_gate.py
-          python scripts/test_native_build_contract.py
-          python scripts/test_ci_scope.py
-          python scripts/test_private_forks.py
-
-  test-rust:
-    name: Rust ${{ matrix.task }} (ubuntu-26.04)
-    runs-on: ubuntu-26.04
+    timeout-minutes: 30
     env:
-      CARGO_INCREMENTAL: 0
-      RUSTC_WRAPPER: ${{ vars.PRIVATE_FORKS_ENABLED != 'true' && 'sccache' || '' }}
-      SCCACHE_GHA_ENABLED: ${{ vars.PRIVATE_FORKS_ENABLED != 'true' }}
-      SCCACHE_GHA_RW_MODE: ${{ vars.PRIVATE_FORKS_ENABLED != 'true' && ((github.event_name == 'merge_group' || github.actor == 'dependabot[bot]') && 'READ_ONLY' || 'READ_WRITE') || '' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        task: [tests, clippy, portable]
+      CANDIDATE_SHA: "876f8e28201a246582d1310a292bb6baa7e76109"
+      EXPECTED_CORE_REV: "677d421227761426a8b2c9c028bfcebe42b1eb71"
+      EXPECTED_RUST_PKI_REV: "81756f6a2fb1e13ce44406d075e4e0f9392f9faf"
+      PRIVATE_FORKS_ENABLED: ${{ vars.PRIVATE_FORKS_ENABLED }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Check out the immutable client candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2
+          ref: ${{ env.CANDIDATE_SHA }}
+          fetch-depth: 1
+          persist-credentials: false
 
-      - name: Classify the exact candidate diff
-        id: scope
-        working-directory: ${{ github.workspace }}
-        env:
-          BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.sha }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: python3 scripts/ci_scope.py
-
-
-      - name: Set up private fork helper runtime
-        if: vars.PRIVATE_FORKS_ENABLED == 'true'
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: '3.12'
-
-      - name: Require trusted private fork access
-        if: vars.PRIVATE_FORKS_ENABLED == 'true'
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: python "$GITHUB_WORKSPACE/.github/scripts/private-forks.py" check
-
-      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
-
-      - name: Install cargo-nextest
-        if: steps.scope.outputs.mode == 'full' && matrix.task == 'tests'
-        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b
-        with:
-          tool: cargo-nextest@0.9.143
-
-      - name: Enable compiler cache
-        if: steps.scope.outputs.mode == 'full' && vars.PRIVATE_FORKS_ENABLED != 'true'
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
-        with:
-          version: v0.16.0
-
-      - name: Install dependencies (Ubuntu)
-        if: steps.scope.outputs.mode == 'full' && matrix.task != 'portable'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
-      - name: Cache cargo
-        if: steps.scope.outputs.mode == 'full' && vars.PRIVATE_FORKS_ENABLED != 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: ${{ runner.os }}-cargo-inputs-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Fetch locked private fork dependencies
-        if: vars.PRIVATE_FORKS_ENABLED == 'true'
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        env:
-          PRIVATE_FORKS_READ_TOKEN: ${{ secrets.PRIVATE_FORKS_READ_TOKEN }}
-        run: python "$GITHUB_WORKSPACE/.github/scripts/private-forks.py" fetch --manifest-path "$GITHUB_WORKSPACE/Cargo.toml"
-
-      - name: Verify resolved crypto provider and public types
-        if: steps.scope.outputs.mode == 'full' && matrix.task == 'tests'
-        shell: bash
-        run: |
-          metadata="$RUNNER_TEMP/verifier-crypto-metadata.json"
-          cargo metadata --locked --all-features --format-version 1 > "$metadata"
-          python scripts/check_crypto_provider_boundary.py < "$metadata"
-          MARTY_CRYPTO_METADATA="$metadata" python scripts/test_crypto_provider_boundary.py
-
-      - name: Keep line tables for Linux test diagnostics
-        if: steps.scope.outputs.mode == 'full' && matrix.task != 'clippy'
-        run: |
-          printf '%s\n' CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-tables-only >> "$GITHUB_ENV"
-
-      - name: Run tests
-        if: steps.scope.outputs.mode == 'full' && matrix.task == 'tests'
-        run: cargo nextest run --locked --workspace --all-features
-
-      - name: Preserve signed USB JSON across consumer features
-        if: steps.scope.outputs.mode == 'full' && matrix.task == 'tests'
-        run: cargo test --locked -p marty-sync --features serde_json/arbitrary_precision,serde_json/raw_value
-
-      - name: Check portable policy HTTP consumer
-        if: steps.scope.outputs.mode == 'full' && matrix.task == 'portable'
-        run: |
-          rustup target add wasm32-unknown-unknown
-          cargo check --locked --target wasm32-unknown-unknown -p marty-sync --no-default-features --lib
-          cargo test --locked -p marty-sync --no-default-features --lib
-
-      - name: Retain Rust documentation tests
-        if: steps.scope.outputs.mode == 'full' && matrix.task == 'tests'
-        run: cargo test --locked --doc --workspace --all-features
-
-      - name: Run clippy
-        if: steps.scope.outputs.mode == 'full' && matrix.task == 'clippy'
-        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-
-  rust-format:
-    name: Rust Formatting
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
-        with:
-          components: rustfmt
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-  security:
-    name: Security Audit
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-
-      - name: Set up private fork helper runtime
-        if: vars.PRIVATE_FORKS_ENABLED == 'true'
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: '3.12'
-
-      - name: Require trusted private fork access
-        if: vars.PRIVATE_FORKS_ENABLED == 'true'
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: python "$GITHUB_WORKSPACE/.github/scripts/private-forks.py" check
-
-      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
-
-      - name: Install checksum-pinned Linux audit tools
+      - name: Verify candidate identity and validation inputs
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$(uname -s):$(uname -m)" == Linux:x86_64 ]]
-          scratch=$(mktemp -d "$RUNNER_TEMP/audit-tool-install.XXXXXX")
-          trap 'rm -rf -- "$scratch"' EXIT
-          tools_dir="$RUNNER_TEMP/marty-audit-tools"
-          mkdir -p "$tools_dir"
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+          for name in ("CANDIDATE_SHA", "EXPECTED_CORE_REV", "EXPECTED_RUST_PKI_REV"):
+              if not re.fullmatch(r"[0-9a-f]{40}", os.environ[name]):
+                  raise SystemExit(f"{name} must be an immutable 40-character commit SHA")
+          if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != os.environ["CANDIDATE_SHA"]:
+              raise SystemExit("The checkout does not match the candidate commit")
+          if sys.version_info < (3, 11):
+              raise SystemExit("The existing guards require Python 3.11 or newer")
+          PY
 
-          install_tool() {
-            local url="$1" digest="$2" member="$3"
-            local tool="${member##*/}"
-            curl --fail --silent --show-error --location --proto '=https' \
-              --retry 3 --max-time 60 --output "$scratch/archive" "$url"
-            printf '%s  %s\n' "$digest" "$scratch/archive" | sha256sum --check --status
-            tar --extract --to-stdout --file "$scratch/archive" -- "$member" > "$scratch/$tool"
-            install -m 0755 "$scratch/$tool" "$tools_dir/$tool"
-          }
+      - name: Install the existing client Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.97.1"
 
-          install_tool \
-            'https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.23.0/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz' \
-            4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811 \
-            'cargo-audit-x86_64-unknown-linux-musl-v0.23.0/cargo-audit'
-          install_tool \
-            'https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/cargo-deny-0.22.2-x86_64-unknown-linux-musl.tar.gz' \
-            9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf \
-            'cargo-deny-0.22.2-x86_64-unknown-linux-musl/cargo-deny'
-
-          printf '%s\n' "$tools_dir" >> "$GITHUB_PATH"
-
-      - name: Fetch locked private fork dependencies
+      - name: Check private fork access without a credential
         if: vars.PRIVATE_FORKS_ENABLED == 'true'
         shell: bash
-        working-directory: ${{ github.workspace }}
+        run: python3 .github/scripts/private-forks.py check
+
+      - name: Fetch committed lockfiles through the existing private helper
+        if: vars.PRIVATE_FORKS_ENABLED == 'true'
+        shell: bash
         env:
           PRIVATE_FORKS_READ_TOKEN: ${{ secrets.PRIVATE_FORKS_READ_TOKEN }}
-        run: python "$GITHUB_WORKSPACE/.github/scripts/private-forks.py" fetch --manifest-path "$GITHUB_WORKSPACE/Cargo.toml"
+        run: |
+          set -euo pipefail
+          # The helper fetches these manifests in order, starting with the production lock.
+          python3 .github/scripts/private-forks.py fetch --manifest-path "Cargo.toml"
 
-      - name: Run cargo-audit
-        continue-on-error: true
-        run: cargo audit
-
-      - name: Check locked dependency licenses
-        run: cargo deny --locked check licenses
-
-      - name: Run remaining cargo-deny checks
-        continue-on-error: true
-        run: cargo deny check advisories bans sources
-
-  test-frontend-unit:
-    name: Frontend Unit Tests
-    runs-on: ubuntu-26.04
-    defaults:
-      run:
-        working-directory: ui
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 2
-
-      - name: Classify the exact candidate diff
-        id: scope
-        working-directory: ${{ github.workspace }}
-        env:
-          BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.sha }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: python3 scripts/ci_scope.py
-
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-        if: steps.scope.outputs.mode != 'docs'
-        with:
-          version: 9
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        if: steps.scope.outputs.mode != 'docs'
-        with:
-          node-version: "24"
-          cache: 'pnpm'
-          cache-dependency-path: ui/pnpm-lock.yaml
-
-      - name: Install dependencies
-        if: steps.scope.outputs.mode != 'docs'
-        run: pnpm install --frozen-lockfile
-
-      - name: Run unit tests
-        if: steps.scope.outputs.mode != 'docs'
-        run: pnpm test:unit
-
-      - name: Type check
-        if: steps.scope.outputs.mode != 'docs'
-        run: pnpm type-check
-
-      - name: Build production frontend
-        if: steps.scope.outputs.mode != 'docs'
-        run: pnpm build:obfuscate
-
-      - name: Lint
-        if: steps.scope.outputs.mode != 'docs'
-        run: pnpm lint
-
-  test-frontend-e2e:
-    name: Frontend E2E Tests
-    runs-on: ubuntu-26.04
-    defaults:
-      run:
-        working-directory: ui
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 2
-
-      - name: Classify the exact candidate diff
-        id: scope
-        working-directory: ${{ github.workspace }}
-        env:
-          BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.sha }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: python3 scripts/ci_scope.py
-
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-        if: steps.scope.outputs.mode != 'docs'
-        with:
-          version: 9
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        if: steps.scope.outputs.mode != 'docs'
-        with:
-          node-version: "24"
-          cache: 'pnpm'
-          cache-dependency-path: ui/pnpm-lock.yaml
-
-      - name: Install dependencies
-        if: steps.scope.outputs.mode != 'docs'
-        run: pnpm install --frozen-lockfile
-
-      - name: Cache Chromium
-        if: steps.scope.outputs.mode != 'docs'
-        id: playwright-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-ubuntu26.04-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
-
-      - name: Install Playwright
-        if: steps.playwright-cache.outputs.cache-hit != 'true' && steps.scope.outputs.mode != 'docs'
-        run: pnpm playwright:install
-
-      - name: Install Playwright system dependencies
-        if: steps.playwright-cache.outputs.cache-hit == 'true' && steps.scope.outputs.mode != 'docs'
-        run: pnpm exec playwright install-deps chromium
-
-      - name: Run E2E tests
-        if: steps.scope.outputs.mode != 'docs'
-        run: pnpm test:e2e
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && (steps.scope.outputs.mode == 'frontend' || steps.scope.outputs.mode == 'full')
-        with:
-          name: playwright-report
-          path: ui/test-results/playwright-report/
-          retention-days: 30
-
-  ci-gate:
-    name: CI Gate
-    if: always()
-    needs: [dependency-automation-contract, test-rust, rust-format, security, test-frontend-unit, test-frontend-e2e]
-    runs-on: ubuntu-26.04
-    permissions:
-      actions: read
-      contents: read
-    env:
-      RESULTS: ${{ join(needs.*.result, ' ') }}
-    steps:
-      - name: Require every CI lane
+      - name: Fetch committed lockfiles when private forks are disabled
+        if: vars.PRIVATE_FORKS_ENABLED != 'true'
         shell: bash
         run: |
-          for result in $RESULTS; do
-            test "$result" = success
-          done
-      - name: Summarize CI performance
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
-        with:
-          script: |
-            const {owner, repo} = context.repo;
-            const {data: run} = await github.rest.actions.getWorkflowRun({owner, repo, run_id: context.runId});
-            const {data} = await github.rest.actions.listJobsForWorkflowRun({
-              owner, repo, run_id: context.runId, filter: 'latest', per_page: 100,
-            });
-            const runCreated = Date.parse(run.created_at);
-            const seconds = (ms) => Math.round(ms / 1000);
-            const rows = [];
-            for (const job of data.jobs) {
-              // An unassigned job can have placeholder timestamps.
-              if (!job.runner_name || job.status !== 'completed') continue;
-              const created = Date.parse(job.created_at);
-              const started = Date.parse(job.started_at);
-              const completed = Date.parse(job.completed_at);
-              if (!(runCreated <= created && created <= started && started <= completed)) continue;
-              rows.push({
-                name: job.name,
-                beforeJob: seconds(created - runCreated),
-                queue: seconds(started - created),
-                run: seconds(completed - started),
-              });
-            }
-            rows.sort((a, b) => b.run - a.run);
-            const maxQueue = Math.max(0, ...rows.map(row => row.queue));
-            core.summary.addHeading('CI performance').addTable([
-              [{data: 'Longest jobs', header: true}, {data: 'Run to job creation', header: true},
-                {data: 'Runner wait', header: true}, {data: 'Runtime', header: true}],
-              ...rows.slice(0, 10).map(row => [row.name, `${row.beforeJob}s`, `${row.queue}s`, `${row.run}s`]),
-            ]).addRaw(`Longest observed runner wait: ${maxQueue}s.`);
-            if (maxQueue > 300) core.warning(`Runner queue delay reached ${maxQueue}s.`);
-            await core.summary.write();
+          set -euo pipefail
+          cargo fetch --locked --manifest-path "Cargo.toml"
+
+      - name: Resolve the actual locked client dependency graphs
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: "true"
+        run: |
+          set -euo pipefail
+          cargo metadata --locked --offline --all-features --format-version 1 > "$RUNNER_TEMP/verifier-metadata.json"
+
+      - name: Run existing client boundary checks against actual metadata
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: "true"
+        run: |
+          set -euo pipefail
+          python3 scripts/check_crypto_provider_boundary.py < "$RUNNER_TEMP/verifier-metadata.json"
+          MARTY_CRYPTO_METADATA="$RUNNER_TEMP/verifier-metadata.json" python3 scripts/test_crypto_provider_boundary.py
+
+      - name: Verify exact sources and the certval normal dependency graph
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: "true"
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/verifier-metadata.json:8" <<'PY'
+          import json
+          import os
+          import sys
+          
+          core_rev = os.environ["EXPECTED_CORE_REV"]
+          pki_rev = os.environ["EXPECTED_RUST_PKI_REV"]
+          core_source = "git+https://github.com/ElevenID/marty-core" + f"?rev={core_rev}#{core_rev}"
+          pki_source = "git+https://github.com/ElevenID/rust-pki" + f"?rev={pki_rev}#{pki_rev}"
+          forbidden = {"p256", "p384", "p521", "ecdsa", "rsa", "ed25519-dalek", "ml-dsa", "slh-dsa"}
+          
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+          
+          for argument in sys.argv[1:]:
+              filename, expected_count = argument.rsplit(":", 1)
+              with open(filename, encoding="utf-8") as stream:
+                  metadata = json.load(stream)
+              packages = metadata["packages"]
+              by_id = {package["id"]: package for package in packages}
+              nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
+          
+              def one(name):
+                  matches = [package for package in packages if package["name"] == name]
+                  require(len(matches) == 1, f"Expected one resolved {name}")
+                  return matches[0]
+          
+              core = [
+                  package for package in packages
+                  if "github.com/ElevenID/marty-core" in (package.get("source") or "")
+              ]
+              require(len(core) == int(expected_count), "Unexpected Core package count")
+              require(
+                  all(package["source"] == core_source and package["version"] == "0.2.2"
+                      for package in core),
+                  "Unexpected Core source or package version",
+              )
+              certval = one("certval")
+              macros = one("pkiprocmacros")
+              require(
+                  certval["source"] == pki_source and certval["version"] == "0.2.0-rc.6",
+                  "Unexpected certval source/version",
+              )
+              require(
+                  macros["source"] == pki_source and macros["version"] == "0.1.2",
+                  "Unexpected pkiprocmacros source/version",
+              )
+              require(
+                  set(nodes[certval["id"]]["features"]) == {"std"},
+                  "certval must resolve with exactly its std feature",
+              )
+          
+              visited = set()
+              pending = [certval["id"]]
+              while pending:
+                  package_id = pending.pop()
+                  if package_id in visited:
+                      continue
+                  visited.add(package_id)
+                  for edge in nodes[package_id]["deps"]:
+                      if any(kind["kind"] is None for kind in edge["dep_kinds"]):
+                          pending.append(edge["pkg"])
+              selected = {by_id[package_id]["name"] for package_id in visited}
+              require(
+                  not selected & forbidden,
+                  "Bundled signature arithmetic in certval normal graph: "
+                  + ", ".join(sorted(selected & forbidden)),
+              )
+              print(
+                  f"{os.path.basename(filename)}: validated {len(core)} Core package identities, "
+                  "the reduced certval fork, and provider-only normal dependencies"
+              )
+          PY
+
+      - name: Confirm locked validation left tracked files unchanged
+        shell: bash
+        run: git diff --exit-code
