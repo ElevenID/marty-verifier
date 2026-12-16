@@ -907,7 +907,7 @@ dependencies = [
 [[package]]
 name = "certval"
 version = "0.2.0-rc.6"
-source = "git+https://github.com/ElevenID/rust-pki?rev=81756f6a2fb1e13ce44406d075e4e0f9392f9faf#81756f6a2fb1e13ce44406d075e4e0f9392f9faf"
+source = "git+https://github.com/carl-wallace/rust-pki?rev=ae732ca87f481374eb31e780e5fae80559273ca8#ae732ca87f481374eb31e780e5fae80559273ca8"
 dependencies = [
  "base64ct",
  "cfg-if",
@@ -4243,7 +4243,7 @@ dependencies = [
 [[package]]
 name = "marty-biometrics"
 version = "0.2.2"
-source = "git+https://github.com/ElevenID/marty-core?rev=677d421227761426a8b2c9c028bfcebe42b1eb71#677d421227761426a8b2c9c028bfcebe42b1eb71"
+source = "git+https://github.com/ElevenID/marty-core?rev=2367855918de82bb24c5e68a9e35990e3658c39d#2367855918de82bb24c5e68a9e35990e3658c39d"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -4259,7 +4259,7 @@ dependencies = [
 [[package]]
 name = "marty-canonical-digest"
 version = "0.2.2"
-source = "git+https://github.com/ElevenID/marty-core?rev=677d421227761426a8b2c9c028bfcebe42b1eb71#677d421227761426a8b2c9c028bfcebe42b1eb71"
+source = "git+https://github.com/ElevenID/marty-core?rev=2367855918de82bb24c5e68a9e35990e3658c39d#2367855918de82bb24c5e68a9e35990e3658c39d"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
@@ -4268,7 +4268,7 @@ dependencies = [
 [[package]]
 name = "marty-crypto"
 version = "0.2.2"
-source = "git+https://github.com/ElevenID/marty-core?rev=677d421227761426a8b2c9c028bfcebe42b1eb71#677d421227761426a8b2c9c028bfcebe42b1eb71"
+source = "git+https://github.com/ElevenID/marty-core?rev=2367855918de82bb24c5e68a9e35990e3658c39d#2367855918de82bb24c5e68a9e35990e3658c39d"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -4312,7 +4312,7 @@ dependencies = [
 [[package]]
 name = "marty-oid4vci"
 version = "0.2.2"
-source = "git+https://github.com/ElevenID/marty-core?rev=677d421227761426a8b2c9c028bfcebe42b1eb71#677d421227761426a8b2c9c028bfcebe42b1eb71"
+source = "git+https://github.com/ElevenID/marty-core?rev=2367855918de82bb24c5e68a9e35990e3658c39d#2367855918de82bb24c5e68a9e35990e3658c39d"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4361,7 +4361,7 @@ dependencies = [
 [[package]]
 name = "marty-secure-storage"
 version = "0.2.2"
-source = "git+https://github.com/ElevenID/marty-core?rev=677d421227761426a8b2c9c028bfcebe42b1eb71#677d421227761426a8b2c9c028bfcebe42b1eb71"
+source = "git+https://github.com/ElevenID/marty-core?rev=2367855918de82bb24c5e68a9e35990e3658c39d#2367855918de82bb24c5e68a9e35990e3658c39d"
 dependencies = [
  "aes-gcm",
  "apple-native-keyring-store",
@@ -4411,7 +4411,7 @@ dependencies = [
 [[package]]
 name = "marty-types"
 version = "0.2.2"
-source = "git+https://github.com/ElevenID/marty-core?rev=677d421227761426a8b2c9c028bfcebe42b1eb71#677d421227761426a8b2c9c028bfcebe42b1eb71"
+source = "git+https://github.com/ElevenID/marty-core?rev=2367855918de82bb24c5e68a9e35990e3658c39d#2367855918de82bb24c5e68a9e35990e3658c39d"
 dependencies = [
  "chrono",
  "serde",
@@ -4422,7 +4422,7 @@ dependencies = [
 [[package]]
 name = "marty-verification"
 version = "0.2.2"
-source = "git+https://github.com/ElevenID/marty-core?rev=677d421227761426a8b2c9c028bfcebe42b1eb71#677d421227761426a8b2c9c028bfcebe42b1eb71"
+source = "git+https://github.com/ElevenID/marty-core?rev=2367855918de82bb24c5e68a9e35990e3658c39d#2367855918de82bb24c5e68a9e35990e3658c39d"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4520,7 +4520,7 @@ dependencies = [
 [[package]]
 name = "marty-x509-verification"
 version = "0.2.2"
-source = "git+https://github.com/ElevenID/marty-core?rev=677d421227761426a8b2c9c028bfcebe42b1eb71#677d421227761426a8b2c9c028bfcebe42b1eb71"
+source = "git+https://github.com/ElevenID/marty-core?rev=2367855918de82bb24c5e68a9e35990e3658c39d#2367855918de82bb24c5e68a9e35990e3658c39d"
 dependencies = [
  "certval",
  "const-oid 0.9.6",
@@ -5658,7 +5658,7 @@ checksum = "19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e"
 [[package]]
 name = "pkiprocmacros"
 version = "0.1.2"
-source = "git+https://github.com/ElevenID/rust-pki?rev=81756f6a2fb1e13ce44406d075e4e0f9392f9faf#81756f6a2fb1e13ce44406d075e4e0f9392f9faf"
+source = "git+https://github.com/carl-wallace/rust-pki?rev=ae732ca87f481374eb31e780e5fae80559273ca8#ae732ca87f481374eb31e780e5fae80559273ca8"
 dependencies = [
  "quote",
  "syn 2.0.119",

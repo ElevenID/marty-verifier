@@ -98,11 +98,20 @@ when omitted. Migration requires an explicit closed `certificate_policy` object:
 | `trust_anchor_constraints` | `SUPPLIED_ONLY` or `ALWAYS` |
 | `direct_pin_self_signature` | `REQUIRE` or `NOT_REQUIRED` |
 
-Core owns these semantics. `require_key_usage: false` permits absence of CA
-KeyUsage only; it does not accept malformed or forbidden present usage. Chain
-depth counts the complete selected path, including a configured anchor omitted
-by the presenter. Direct certificate pins identify the complete target DER;
-allowing a self-issued target never establishes trust on its own.
+Core owns these semantics. This certificate consumer requires
+`require_key_usage: true`; `false` produces an unsupported-policy error before
+verification. The owner must explicitly update the selected profile to use this
+consumer. Stored values and other consumers' JWK behavior are unchanged; the
+kiosk never silently promotes `false` to `true`. Chain depth counts the complete
+selected path, including a configured anchor omitted by the presenter. Direct
+certificate pins identify the complete target DER; allowing a self-issued target
+never establishes trust on its own.
+
+This integration targets the next Marty minor release (`0.3`). Core's generic
+certificate API adopts upstream certval's requirement for KeyUsage on
+intermediate CAs. Deployment remains gated on checking the actual supported
+attestation and status-list chains; a direct-root passport fixture does not
+establish compatibility for those separate consumers.
 
 The supported initial sources are inline certificate material in `ROOT_CA` and
 `PINNED_ISSUER` sources. Unresolved external registries fail with a configuration

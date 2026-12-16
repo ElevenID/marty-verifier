@@ -70,7 +70,7 @@ fn legacy_json_dtc_cannot_satisfy_canonical_icao_dtc_policy() {
         .unwrap();
     let payload = build_dtc_verify_payload(&raw).unwrap();
     let profile =
-        resolved_certificate_profile(&certificate_der_to_pem(&certificate_der), "ICAO_DTC", false);
+        resolved_certificate_profile(&certificate_der_to_pem(&certificate_der), "ICAO_DTC");
     let result = marty_verification::dtc::verify_dtc_json_with_policy_at(
         &payload.to_string(),
         &profile,
@@ -83,11 +83,7 @@ fn legacy_json_dtc_cannot_satisfy_canonical_icao_dtc_policy() {
 }
 use serde_json::json;
 
-fn resolved_certificate_profile(
-    certificate_pem: &str,
-    format: &str,
-    require_key_usage: bool,
-) -> ResolvedCertificatePolicy {
+fn resolved_certificate_profile(certificate_pem: &str, format: &str) -> ResolvedCertificatePolicy {
     use marty_verification::certificate_policy::{
         resolve_certificate_policy_json, CertificatePolicyContext,
     };
@@ -98,7 +94,7 @@ fn resolved_certificate_profile(
         "trust_purposes": ["CREDENTIAL_ISSUER"], "supported_formats": [format],
         "trust_sources": [{"source_type":"ROOT_CA", "certificate_pem":certificate_pem}],
         "allowed_algorithms": ["ES256"], "min_key_size_rsa": 2048, "min_key_size_ec": 256,
-        "require_key_usage":require_key_usage, "max_chain_depth":5, "allow_self_signed":false,
+        "require_key_usage":true, "max_chain_depth":5, "allow_self_signed":false,
         "certificate_policy": {"trust_anchor_validity":"ALWAYS", "trust_anchor_constraints":"ALWAYS", "direct_pin_self_signature":"NOT_REQUIRED"},
         "time_policy": {"clock_skew_seconds":0,"require_freshness":false,"require_not_before":false,"require_expiration":false},
         "revocation_policy": {"check_mode":"SKIP","cache_ttl_seconds":300},
@@ -135,8 +131,7 @@ async fn governed_passport_adapter_returns_the_actual_profile_binding() {
                 .unwrap(),
         )
         .unwrap();
-    let profile =
-        resolved_certificate_profile(&certificate_der_to_pem(&certificate), "ICAO_EMRTD", true);
+    let profile = resolved_certificate_profile(&certificate_der_to_pem(&certificate), "ICAO_EMRTD");
     let request: VerifyRequest = serde_json::from_value(json!({
         "credential_type":"emrtd",
         "credential_data": include_str!("../../../../crates/marty-sync/src/fixtures/demo_emrtd/valid-passport.json")

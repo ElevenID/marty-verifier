@@ -62,12 +62,12 @@ uuid = { version = "1.11", features = ["v4", "serde"] }
 reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
 
 # External crates from marty-core
-marty-crypto = { git = "https://github.com/ElevenID/marty-core", rev = "677d421227761426a8b2c9c028bfcebe42b1eb71", default-features = false }
-marty-verification = { git = "https://github.com/ElevenID/marty-core", rev = "677d421227761426a8b2c9c028bfcebe42b1eb71", default-features = false, features = ["kms-only", "iaca", "csca", "serde"] }
-marty-biometrics = { git = "https://github.com/ElevenID/marty-core", rev = "677d421227761426a8b2c9c028bfcebe42b1eb71", features = ["native", "onnx"] }
-marty-secure-storage = { git = "https://github.com/ElevenID/marty-core", rev = "677d421227761426a8b2c9c028bfcebe42b1eb71" }
-marty-types = { git = "https://github.com/ElevenID/marty-core", rev = "677d421227761426a8b2c9c028bfcebe42b1eb71" }
-marty-oid4vci = { git = "https://github.com/ElevenID/marty-core", rev = "677d421227761426a8b2c9c028bfcebe42b1eb71", default-features = false, features = ["kms-only", "verifier", "jwt_vc_json", "sd_jwt", "mso_mdoc"] }
+marty-crypto = { git = "https://github.com/ElevenID/marty-core", rev = "2367855918de82bb24c5e68a9e35990e3658c39d", default-features = false }
+marty-verification = { git = "https://github.com/ElevenID/marty-core", rev = "2367855918de82bb24c5e68a9e35990e3658c39d", default-features = false, features = ["kms-only", "iaca", "csca", "serde"] }
+marty-biometrics = { git = "https://github.com/ElevenID/marty-core", rev = "2367855918de82bb24c5e68a9e35990e3658c39d", features = ["native", "onnx"] }
+marty-secure-storage = { git = "https://github.com/ElevenID/marty-core", rev = "2367855918de82bb24c5e68a9e35990e3658c39d" }
+marty-types = { git = "https://github.com/ElevenID/marty-core", rev = "2367855918de82bb24c5e68a9e35990e3658c39d" }
+marty-oid4vci = { git = "https://github.com/ElevenID/marty-core", rev = "2367855918de82bb24c5e68a9e35990e3658c39d", default-features = false, features = ["kms-only", "verifier", "jwt_vc_json", "sd_jwt", "mso_mdoc"] }
 
 # Internal crates
 marty-entitlements = { path = "crates/marty-entitlements" }
