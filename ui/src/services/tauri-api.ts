@@ -37,6 +37,7 @@ export interface VerificationResult {
   issuer: IssuerInfo | null;
   disclosed_claims: Record<string, unknown>;
   trust_chain: TrustChainStatus;
+  certificate_policy?: CertificatePolicyProvenance;
   revocation_status: 'valid' | 'revoked' | 'unknown' | 'cached_valid';
   verified_at: string;
   warnings: string[];
@@ -45,6 +46,14 @@ export interface VerificationResult {
   open_badge_details?: OpenBadgeDetails;
   liveness?: LivenessResult;
   face_match?: FaceMatchResponse;
+}
+
+export interface CertificatePolicyProvenance {
+  profile: { id: string; version: string; content_digest: string };
+  organization_id: string;
+  purpose: string;
+  policy_digest: string;
+  material_digest: string;
 }
 
 export interface IssuerInfo {

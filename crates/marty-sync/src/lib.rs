@@ -9,6 +9,7 @@ compile_error!("native-sync requires a native target; browser policy/profile HTT
 #[cfg(feature = "native-sync")]
 mod engine;
 mod error;
+mod governed_policy;
 mod http;
 mod policy;
 mod profile_sync;
@@ -16,6 +17,7 @@ mod profile_sync;
 mod signing_key;
 #[cfg(feature = "native-sync")]
 mod sources;
+mod trust_profile;
 #[cfg(feature = "native-sync")]
 mod usb;
 
@@ -27,9 +29,15 @@ pub mod emrtd_demo_fixtures;
 #[cfg(feature = "native-sync")]
 pub use engine::{SyncConfig, SyncEngine, SyncResult, SyncStatus};
 pub use error::SyncError;
+pub use governed_policy::{
+    CachedPresentationPolicy, GovernedPolicySyncProvider, ResolvedPresentationPolicy,
+};
 pub use policy::{PolicyStorage, PolicySyncProvider};
 pub use profile_sync::{
     DeploymentProfile, DeviceConfig, Lane, NetworkMode, ProfileSyncProvider, UXConfig, UpdatePolicy,
+};
+pub use trust_profile::{
+    normalize_trust_profile_endpoint, CachedCertificateTrustProfile, TrustProfileSyncProvider,
 };
 #[cfg(feature = "native-sync")]
 pub use usb::UsbImportResult;
