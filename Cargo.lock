@@ -4243,7 +4243,7 @@ dependencies = [
 [[package]]
 name = "marty-biometrics"
 version = "0.2.2"
-source = "git+https://github.com/ElevenID/marty-core?rev=2367855918de82bb24c5e68a9e35990e3658c39d#2367855918de82bb24c5e68a9e35990e3658c39d"
+source = "git+https://github.com/ElevenID/marty-core?rev=d1db7323fb35ee8289d219d550b1776246a5d7b9#d1db7323fb35ee8289d219d550b1776246a5d7b9"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -4259,7 +4259,7 @@ dependencies = [
 [[package]]
 name = "marty-canonical-digest"
 version = "0.2.2"
-source = "git+https://github.com/ElevenID/marty-core?rev=2367855918de82bb24c5e68a9e35990e3658c39d#2367855918de82bb24c5e68a9e35990e3658c39d"
+source = "git+https://github.com/ElevenID/marty-core?rev=d1db7323fb35ee8289d219d550b1776246a5d7b9#d1db7323fb35ee8289d219d550b1776246a5d7b9"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
@@ -4268,7 +4268,7 @@ dependencies = [
 [[package]]
 name = "marty-crypto"
 version = "0.2.2"
-source = "git+https://github.com/ElevenID/marty-core?rev=2367855918de82bb24c5e68a9e35990e3658c39d#2367855918de82bb24c5e68a9e35990e3658c39d"
+source = "git+https://github.com/ElevenID/marty-core?rev=d1db7323fb35ee8289d219d550b1776246a5d7b9#d1db7323fb35ee8289d219d550b1776246a5d7b9"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -4312,7 +4312,7 @@ dependencies = [
 [[package]]
 name = "marty-oid4vci"
 version = "0.2.2"
-source = "git+https://github.com/ElevenID/marty-core?rev=2367855918de82bb24c5e68a9e35990e3658c39d#2367855918de82bb24c5e68a9e35990e3658c39d"
+source = "git+https://github.com/ElevenID/marty-core?rev=d1db7323fb35ee8289d219d550b1776246a5d7b9#d1db7323fb35ee8289d219d550b1776246a5d7b9"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4361,7 +4361,7 @@ dependencies = [
 [[package]]
 name = "marty-secure-storage"
 version = "0.2.2"
-source = "git+https://github.com/ElevenID/marty-core?rev=2367855918de82bb24c5e68a9e35990e3658c39d#2367855918de82bb24c5e68a9e35990e3658c39d"
+source = "git+https://github.com/ElevenID/marty-core?rev=d1db7323fb35ee8289d219d550b1776246a5d7b9#d1db7323fb35ee8289d219d550b1776246a5d7b9"
 dependencies = [
  "aes-gcm",
  "apple-native-keyring-store",
@@ -4411,7 +4411,7 @@ dependencies = [
 [[package]]
 name = "marty-types"
 version = "0.2.2"
-source = "git+https://github.com/ElevenID/marty-core?rev=2367855918de82bb24c5e68a9e35990e3658c39d#2367855918de82bb24c5e68a9e35990e3658c39d"
+source = "git+https://github.com/ElevenID/marty-core?rev=d1db7323fb35ee8289d219d550b1776246a5d7b9#d1db7323fb35ee8289d219d550b1776246a5d7b9"
 dependencies = [
  "chrono",
  "serde",
@@ -4422,7 +4422,7 @@ dependencies = [
 [[package]]
 name = "marty-verification"
 version = "0.2.2"
-source = "git+https://github.com/ElevenID/marty-core?rev=2367855918de82bb24c5e68a9e35990e3658c39d#2367855918de82bb24c5e68a9e35990e3658c39d"
+source = "git+https://github.com/ElevenID/marty-core?rev=d1db7323fb35ee8289d219d550b1776246a5d7b9#d1db7323fb35ee8289d219d550b1776246a5d7b9"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4520,7 +4520,7 @@ dependencies = [
 [[package]]
 name = "marty-x509-verification"
 version = "0.2.2"
-source = "git+https://github.com/ElevenID/marty-core?rev=2367855918de82bb24c5e68a9e35990e3658c39d#2367855918de82bb24c5e68a9e35990e3658c39d"
+source = "git+https://github.com/ElevenID/marty-core?rev=d1db7323fb35ee8289d219d550b1776246a5d7b9#d1db7323fb35ee8289d219d550b1776246a5d7b9"
 dependencies = [
  "certval",
  "const-oid 0.9.6",
