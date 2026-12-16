@@ -255,13 +255,14 @@ impl SecureStorage {
     ) -> Result<(), StorageError> {
         self.core
             .with_connection(|conn| {
+                let transaction = conn.unchecked_transaction()?;
                 let now = Utc::now().to_rfc3339();
 
                 let ux_config_json = serde_json::to_string(&profile.ux_config)?;
                 let update_policy_json = serde_json::to_string(&profile.update_policy)?;
                 let network_mode = format!("{:?}", profile.network_mode).to_lowercase();
 
-                conn.execute(
+                transaction.execute(
                     r#"
             INSERT OR REPLACE INTO deployment_profiles 
             (id, name, site_id, network_mode, key_access_mode, ux_config, update_policy,
@@ -288,6 +289,23 @@ impl SecureStorage {
                     ],
                 )?;
 
+                let organization_key = format!("app.deployment_profile.organization.{}", profile.id);
+                if let Some(organization_id) = &profile.organization_id {
+                    transaction.execute(
+                        "INSERT INTO config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        rusqlite::params![organization_key, organization_id],
+                    )?;
+                } else {
+                    transaction.execute("DELETE FROM config WHERE key = ?", [organization_key])?;
+                }
+                for (kind, value) in [
+                    ("default_policy", serde_json::to_string(&profile.default_presentation_policy_id)?),
+                    ("policy_ids", serde_json::to_string(&profile.presentation_policy_ids)?),
+                ] {
+                    transaction.execute("INSERT INTO config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", rusqlite::params![format!("app.deployment_profile.{kind}.{}", profile.id), value])?;
+                }
+                transaction.commit()?;
+
                 Ok(())
             })
             .await
@@ -300,6 +318,35 @@ impl SecureStorage {
     ) -> Result<Option<crate::DeploymentProfile>, StorageError> {
         self.core
             .with_connection(|conn| {
+                let organization_id: Option<String> = conn
+                    .query_row(
+                        "SELECT value FROM config WHERE key = ?",
+                        [format!("app.deployment_profile.organization.{id}")],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let default_policy: Option<String> = conn
+                    .query_row(
+                        "SELECT value FROM config WHERE key = ?",
+                        [format!("app.deployment_profile.default_policy.{id}")],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let default_presentation_policy_id = default_policy
+                    .map(|raw| serde_json::from_str::<Option<String>>(&raw))
+                    .transpose()?
+                    .flatten();
+                let policy_ids: Option<String> = conn
+                    .query_row(
+                        "SELECT value FROM config WHERE key = ?",
+                        [format!("app.deployment_profile.policy_ids.{id}")],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let presentation_policy_ids = policy_ids
+                    .map(|raw| serde_json::from_str::<Vec<String>>(&raw))
+                    .transpose()?
+                    .unwrap_or_default();
                 let result = conn.query_row(
                     r#"
             SELECT id, name, site_id, network_mode, key_access_mode, ux_config, update_policy,
@@ -327,6 +374,7 @@ impl SecureStorage {
 
                         Ok(crate::DeploymentProfile {
                             id: row.get(0)?,
+                            organization_id: organization_id.clone(),
                             name: row.get(1)?,
                             site_id: row.get(2)?,
                             network_mode,
@@ -336,7 +384,8 @@ impl SecureStorage {
                             offline_cache_ttl_hours: row.get::<_, i64>(7)? as u32,
                             operator_biometric_authentication_required: row.get::<_, i32>(8)? != 0,
                             audit_all_events: row.get::<_, i32>(9)? != 0,
-                            default_presentation_policy_id: None, // Not stored in DB
+                            default_presentation_policy_id: default_presentation_policy_id.clone(),
+                            presentation_policy_ids: presentation_policy_ids.clone(),
                         })
                     },
                 );
@@ -582,6 +631,117 @@ impl SecureStorage {
             .await
     }
 
+    /// Persist an authenticated owner response separately from presenter data.
+    pub async fn store_certificate_trust_profile(
+        &self,
+        profile: &marty_sync::CachedCertificateTrustProfile,
+    ) -> Result<(), StorageError> {
+        let key = certificate_trust_profile_key(
+            profile.source(),
+            profile.organization_id(),
+            profile.profile_id(),
+        )?;
+        let value = serde_json::to_string(profile)?;
+        self.core.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                rusqlite::params![key, value],
+            )?;
+            Ok(())
+        }).await
+    }
+
+    /// Resolve only the selected owner's tenant/profile cache entry.
+    pub async fn get_certificate_trust_profile(
+        &self,
+        source: &str,
+        organization_id: &str,
+        profile_id: &str,
+    ) -> Result<Option<marty_sync::CachedCertificateTrustProfile>, StorageError> {
+        let key = certificate_trust_profile_key(source, organization_id, profile_id)?;
+        self.core
+            .with_connection(|conn| {
+                let value: Option<String> = conn
+                    .query_row("SELECT value FROM config WHERE key = ?", [key], |row| {
+                        row.get(0)
+                    })
+                    .optional()?;
+                value
+                    .map(|value| serde_json::from_str(&value).map_err(StorageError::from))
+                    .transpose()
+            })
+            .await
+    }
+
+    /// An authoritative denial/deletion invalidates the prior offline entry.
+    pub async fn remove_certificate_trust_profile(
+        &self,
+        source: &str,
+        organization_id: &str,
+        profile_id: &str,
+    ) -> Result<(), StorageError> {
+        let key = certificate_trust_profile_key(source, organization_id, profile_id)?;
+        self.core
+            .with_connection(|conn| {
+                conn.execute("DELETE FROM config WHERE key = ?", [key])?;
+                Ok(())
+            })
+            .await
+    }
+
+    /// Persist the canonical owner document without reducing it to the legacy DTO.
+    pub async fn store_governed_presentation_policy(
+        &self,
+        policy: &marty_sync::CachedPresentationPolicy,
+    ) -> Result<(), StorageError> {
+        let key = owner_cache_key(
+            "presentation_policy",
+            policy.source(),
+            policy.organization_id(),
+            policy.policy_id(),
+        )?;
+        let value = serde_json::to_string(policy)?;
+        self.core.with_connection(|conn| {
+            conn.execute("INSERT INTO config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", rusqlite::params![key, value])?;
+            Ok(())
+        }).await
+    }
+
+    pub async fn get_governed_presentation_policy(
+        &self,
+        source: &str,
+        organization_id: &str,
+        policy_id: &str,
+    ) -> Result<Option<marty_sync::CachedPresentationPolicy>, StorageError> {
+        let key = owner_cache_key("presentation_policy", source, organization_id, policy_id)?;
+        self.core
+            .with_connection(|conn| {
+                let raw: Option<String> = conn
+                    .query_row("SELECT value FROM config WHERE key = ?", [key], |row| {
+                        row.get(0)
+                    })
+                    .optional()?;
+                raw.map(|raw| serde_json::from_str(&raw).map_err(StorageError::from))
+                    .transpose()
+            })
+            .await
+    }
+
+    pub async fn remove_governed_presentation_policy(
+        &self,
+        source: &str,
+        organization_id: &str,
+        policy_id: &str,
+    ) -> Result<(), StorageError> {
+        let key = owner_cache_key("presentation_policy", source, organization_id, policy_id)?;
+        self.core
+            .with_connection(|conn| {
+                conn.execute("DELETE FROM config WHERE key = ?", [key])?;
+                Ok(())
+            })
+            .await
+    }
+
     /// Update last policy sync timestamp in sync_state
     pub async fn update_last_policy_sync(&self, timestamp: String) -> Result<(), StorageError> {
         self.core.with_connection(|conn| {
@@ -589,6 +749,31 @@ impl SecureStorage {
             Ok(())
         }).await
     }
+}
+
+fn certificate_trust_profile_key(
+    source: &str,
+    organization_id: &str,
+    profile_id: &str,
+) -> Result<String, StorageError> {
+    owner_cache_key(
+        "certificate_trust_profile",
+        source,
+        organization_id,
+        profile_id,
+    )
+}
+
+fn owner_cache_key(
+    kind: &str,
+    source: &str,
+    organization_id: &str,
+    profile_id: &str,
+) -> Result<String, StorageError> {
+    let binding = serde_json::json!([source, organization_id, profile_id]);
+    let digest = marty_verification::governance::canonical_digest_json(&binding.to_string())
+        .map_err(StorageError::Schema)?;
+    Ok(format!("app.{kind}.{digest}"))
 }
 
 /// Implement PolicyStorage trait from marty-sync
@@ -856,14 +1041,14 @@ mod shared_owner_tests {
                 };
                 app.health_check().await.unwrap();
                 let profile: crate::DeploymentProfile = serde_json::from_value(serde_json::json!({
-                    "id": "profile-1", "name": "Offline verifier", "site_id": "site-1",
+                    "id": "profile-1", "organization_id": "organization-1", "name": "Offline verifier", "site_id": "site-1",
                     "network_mode": "hybrid", "key_access_mode": "device",
                     "ux_config": { "language": "en", "theme": "dark", "show_operator_mode": true,
                         "accessibility_enabled": true, "custom_branding": {"title": "Welcome"}, "signage_text": null },
                     "update_policy": { "auto_update": false, "update_channel": "stable",
                         "rollout_percentage": 25, "version_pinned": "1.0", "rollout_ring": null },
                     "offline_cache_ttl_hours": 48, "operator_biometric_authentication_required": true,
-                    "audit_all_events": true
+                    "audit_all_events": true, "default_presentation_policy_id":"policy-1", "presentation_policy_ids":["policy-1"]
                 })).unwrap();
                 let policy: crate::PresentationPolicy = serde_json::from_value(serde_json::json!({
                     "id": "policy-1", "name": "Entry", "description": null, "purpose": "entry",
@@ -876,6 +1061,50 @@ mod shared_owner_tests {
                     "metadata": {"site": "site-1"}, "version": 2
                 })).unwrap();
                 app.store_deployment_profile(&profile).await.unwrap();
+                let owner_document =
+                    serde_json::json!({"id":"owner-policy", "organization_id":"organization-1"})
+                        .to_string();
+                let cached: marty_sync::CachedPresentationPolicy = serde_json::from_value(serde_json::json!({
+                    "source":"https://owner.example/", "organization_id":"organization-1", "policy_id":"owner-policy",
+                    "fetched_at":Utc::now(), "content_digest":marty_verification::governance::canonical_digest_json(&owner_document).unwrap(), "document":owner_document
+                })).unwrap();
+                app.store_governed_presentation_policy(&cached)
+                    .await
+                    .unwrap();
+                assert!(app
+                    .get_governed_presentation_policy(
+                        "https://owner.example/",
+                        "other-organization",
+                        "owner-policy"
+                    )
+                    .await
+                    .unwrap()
+                    .is_none());
+                assert!(app
+                    .get_governed_presentation_policy(
+                        "https://owner.example/",
+                        "organization-1",
+                        "owner-policy"
+                    )
+                    .await
+                    .unwrap()
+                    .is_some());
+                app.remove_governed_presentation_policy(
+                    "https://owner.example/",
+                    "organization-1",
+                    "owner-policy",
+                )
+                .await
+                .unwrap();
+                assert!(app
+                    .get_governed_presentation_policy(
+                        "https://owner.example/",
+                        "organization-1",
+                        "owner-policy"
+                    )
+                    .await
+                    .unwrap()
+                    .is_none());
                 app.store_presentation_policy(&policy, Some("profile-1"))
                     .await
                     .unwrap();

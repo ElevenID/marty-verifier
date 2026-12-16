@@ -1,10 +1,10 @@
 //! Emrtd verification operations.
 
 use super::{
-    governed_csca_record_is_usable, verify_emrtd, verify_from_reader, AppError, AppResult,
-    AppState, CoreTrustAnchorType, CscaRegistry, EmrtdDetails, EmrtdPayload, HashMap, IssuerInfo,
-    MockPassportReader, RevocationStatus, SecurityObject, TrustChainStatus, Utc,
-    VerificationResult, VerificationStatus, VerifyRequest, BASE64_STANDARD,
+    validated_certificate_provenance, verify_emrtd, AppError, AppResult, CscaRegistry,
+    EmrtdDetails, EmrtdPayload, HashMap, IssuerInfo, ResolvedCertificatePolicy, RevocationStatus,
+    SecurityObject, TrustChainStatus, VerificationResult, VerificationStatus, VerifyRequest,
+    BASE64_STANDARD,
 };
 use base64::Engine;
 
@@ -93,7 +93,7 @@ pub fn verify_emrtd_offline(
             jurisdiction: country.clone(),
             subject: Some(issuer_subject),
         }),
-        disclosed_claims: serde_json::json!({ "document_type": "passport" }),
+        disclosed_claims: serde_json::json!({}),
         trust_chain: TrustChainStatus {
             valid: verification.dsc_chain_status
                 == marty_verification::verification::emrtd::ChainStatus::Valid,
@@ -108,6 +108,7 @@ pub fn verify_emrtd_offline(
             w.extend(verification.errors.clone());
             w
         },
+        certificate_policy: None,
         emrtd_details: Some(EmrtdDetails {
             dsc_chain_status: format!("{:?}", verification.dsc_chain_status),
             sod_signature_status: format!("{:?}", verification.sod_signature_status),
@@ -123,8 +124,9 @@ pub fn verify_emrtd_offline(
 
 pub(super) async fn verify_emrtd_payload(
     request: &VerifyRequest,
-    state: &AppState,
+    certificate_policy: &ResolvedCertificatePolicy,
     is_online: bool,
+    verification_time: time::OffsetDateTime,
 ) -> AppResult<VerificationResult> {
     // NFC-only mode with no payload currently not implemented
     if request.use_nfc && request.credential_data.trim().is_empty() {
@@ -159,17 +161,20 @@ pub(super) async fn verify_emrtd_payload(
         dg_map.insert(num, dg_bytes);
     }
 
-    // Build CSCA registry from secure storage
-    let registry = build_csca_registry(state).await?;
-
-    // NFC path: route through reader abstraction to exercise chip I/O flow.
-    let verification = if request.use_nfc {
-        let reader =
-            MockPassportReader::new(sod_bytes.clone(), dg_map.clone(), payload.country.clone());
-        verify_from_reader(&reader, &registry)
-    } else {
-        verify_emrtd(&security_object, &dg_map, &registry)
-    };
+    // Both acquisition modes use the same bound profile for the actual proof.
+    let verification = marty_verification::verification::emrtd::verify_emrtd_with_policy_at(
+        &security_object,
+        &dg_map,
+        certificate_policy,
+        verification_time,
+    );
+    let certificate_provenance = validated_certificate_provenance(
+        verification.verified,
+        verification.dsc_chain_status
+            == marty_verification::verification::emrtd::ChainStatus::Valid,
+        verification.certificate_policy.clone(),
+        certificate_policy.provenance(),
+    )?;
 
     let status = if verification.verified {
         VerificationStatus::Valid
@@ -183,11 +188,11 @@ pub(super) async fn verify_emrtd_payload(
         VerificationStatus::Failed
     };
 
-    let warnings = if is_online {
-        Vec::new()
-    } else {
-        vec!["Verified offline with cached CSCA anchors".to_string()]
-    };
+    let mut warnings = verification.warnings.clone();
+    if !is_online {
+        warnings.push("Passport verification used the cached selected TrustProfile".into());
+    }
+    warnings.extend(verification.errors.clone());
 
     let issuer_subject = security_object
         .signer_certificate
@@ -214,7 +219,14 @@ pub(super) async fn verify_emrtd_payload(
             jurisdiction: country.clone(),
             subject: Some(issuer_subject),
         }),
-        disclosed_claims: serde_json::json!({ "document_type": "passport" }),
+        // Passive authentication establishes the verified format. Document
+        // type and personal MRZ claims need an authenticated DG1 projection;
+        // the request label alone cannot establish that this is a passport.
+        disclosed_claims: if verification.verified {
+            serde_json::json!({ "credential_format": "ICAO_EMRTD" })
+        } else {
+            serde_json::json!({})
+        },
         trust_chain: TrustChainStatus {
             valid: verification.dsc_chain_status
                 == marty_verification::verification::emrtd::ChainStatus::Valid,
@@ -224,13 +236,8 @@ pub(super) async fn verify_emrtd_payload(
         },
         revocation_status: RevocationStatus::Unknown,
         verified_at: chrono::Utc::now().to_rfc3339(),
-        warnings: if verification.errors.is_empty() {
-            warnings
-        } else {
-            let mut w = warnings;
-            w.extend(verification.errors.clone());
-            w
-        },
+        warnings,
+        certificate_policy: certificate_provenance,
         emrtd_details: Some(EmrtdDetails {
             dsc_chain_status: format!("{:?}", verification.dsc_chain_status),
             sod_signature_status: format!("{:?}", verification.sod_signature_status),
@@ -242,33 +249,4 @@ pub(super) async fn verify_emrtd_payload(
         liveness: None,
         face_match: None,
     })
-}
-
-pub(super) async fn build_csca_registry(state: &AppState) -> AppResult<CscaRegistry> {
-    let records = state
-        .trust_storage
-        .get_trust_anchor_records(CoreTrustAnchorType::Csca, None)
-        .await?;
-    let max_offline_hours = state.config.read().await.sync_config.max_offline_hours;
-    let now = Utc::now();
-
-    let mut registry = CscaRegistry::new();
-    for record in records
-        .into_iter()
-        .filter(|record| governed_csca_record_is_usable(record, now, max_offline_hours))
-    {
-        let anchor = record.anchor;
-        let cert = marty_crypto::certificate::load_certificate_der(&anchor.certificate_der)
-            .map_err(|e| {
-                AppError::Verification(format!(
-                    "Failed to parse CSCA certificate {}: {}",
-                    anchor.id, e
-                ))
-            })?;
-        registry
-            .add_country_csca(&anchor.jurisdiction, cert)
-            .map_err(|e| AppError::Verification(e.to_string()))?;
-    }
-
-    Ok(registry)
 }

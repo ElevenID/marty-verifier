@@ -1,0 +1,40 @@
+{
+  "id": "00000000-0000-0000-0000-000000000001",
+  "organization_id": "00000000-0000-0000-0000-000000000002",
+  "name": "Passport passive authentication",
+  "status": "active",
+  "purpose": "Verify a passport under the selected certificate trust policy",
+  "required_claims": [
+    {"claim_name": "credential_format", "credential_type": "emrtd", "value_constraint": "ICAO_EMRTD"}
+  ],
+  "accepted_credential_types": ["emrtd"],
+  "display_metadata": {
+    "title": "Passport", "description": "Passport passive authentication",
+    "purpose": "identity_verification", "verifier_name": "Fixture verifier"
+  },
+  "credential_requirements": [{
+    "credential_template_id": "protocol-inline",
+    "display_name": "Passport",
+    "required": true,
+    "credential_payload_format": "ICAO_EMRTD",
+    "requested_claims": [{
+      "claim_name": "credential_format", "display_name": "Credential format",
+      "description": "credential_type:emrtd", "required": true,
+      "selective_disclosure": true, "accept_derived": true,
+      "constraints": [{"claim_name": "credential_format", "constraint_type": "equals", "value": "ICAO_EMRTD"}]
+    }],
+    "trust_profile_id": "00000000-0000-0000-0000-000000000003",
+    "require_fresh_issuance": false
+  }],
+  "alternative_requirements": [],
+  "trust_profile_id": "00000000-0000-0000-0000-000000000003",
+  "holder_binding": {"required": false},
+  "freshness": {"require_not_revoked": false},
+  "prefer_predicates": false,
+  "supported_circuits": [],
+  "fallback_policy": "ACCEPT_RAW",
+  "credential_ranking_strategy": "FRESHEST_FIRST",
+  "version": 1,
+  "created_at": "2026-12-13T12:00:00Z",
+  "updated_at": "2026-12-13T12:00:00Z"
+}

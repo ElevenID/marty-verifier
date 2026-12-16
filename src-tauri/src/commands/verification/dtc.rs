@@ -1,31 +1,31 @@
 //! Dtc verification operations.
 
 use super::{
-    extract_string_list, parse_json_input, AppError, AppResult, AppState, CoreTrustAnchorType,
-    DateTime, DtcDetails, Duration, HashSet, IssuerInfo, RevocationStatus, TrustAnchorRecord,
-    TrustChainStatus, Utc, Value, VerificationCheck, VerificationCheckOutcome, VerificationResult,
-    VerificationStatus, VerifyRequest, BASE64_STANDARD,
+    extract_string_list, parse_json_input, validated_certificate_provenance, AppError, AppResult,
+    DtcDetails, IssuerInfo, ResolvedCertificatePolicy, RevocationStatus, TrustChainStatus, Value,
+    VerificationCheck, VerificationCheckOutcome, VerificationResult, VerificationStatus,
+    VerifyRequest,
 };
-use base64::Engine;
+#[cfg(test)]
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine};
 
 pub(super) async fn verify_dtc_payload(
     request: &VerifyRequest,
-    state: &AppState,
+    certificate_policy: &ResolvedCertificatePolicy,
     is_online: bool,
+    verification_time: time::OffsetDateTime,
 ) -> AppResult<VerificationResult> {
     let raw = parse_json_input(&request.credential_data, "DTC")?;
     let supplied_trust_anchors = dtc_contains_presented_trust_anchors(&raw);
-    let records = state
-        .trust_storage
-        .get_trust_anchor_records(CoreTrustAnchorType::Csca, None)
-        .await?;
-    let max_offline_hours = state.config.read().await.sync_config.max_offline_hours;
-    let (governed_trust_anchors, rejected_records) =
-        build_governed_dtc_csca_store(&records, Utc::now(), max_offline_hours)?;
-    let payload = build_dtc_verify_payload(&raw, &governed_trust_anchors)?;
+    // Certificate authority comes only from the selected owner's resolved profile.
+    let payload = build_dtc_verify_payload(&raw)?;
     let verify_json = serde_json::to_string(&payload)?;
-    let verify_result = marty_verification::dtc::verify_dtc_json(&verify_json)
-        .map_err(|e| AppError::Verification(format!("DTC verification failed: {}", e)))?;
+    let verify_result = marty_verification::dtc::verify_dtc_json_with_policy_at(
+        &verify_json,
+        certificate_policy,
+        verification_time,
+    )
+    .map_err(|e| AppError::Verification(format!("DTC verification failed: {}", e)))?;
     let value: Value = serde_json::from_str(&verify_result)
         .map_err(|e| AppError::Verification(format!("Invalid DTC verify response: {}", e)))?;
 
@@ -48,18 +48,10 @@ pub(super) async fn verify_dtc_payload(
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
 
-    let mut warnings = Vec::new();
+    let mut warnings = extract_string_list(value.get("warnings"));
     if supplied_trust_anchors {
         tracing::warn!("Ignoring credential-supplied DTC trust anchors");
         warnings.push("Credential-supplied DTC trust anchors were ignored".to_string());
-    }
-    if rejected_records > 0 {
-        warnings.push(format!(
-            "Ignored {rejected_records} CSCA trust record(s) without authenticated package provenance"
-        ));
-    }
-    if governed_trust_anchors.is_empty() {
-        warnings.push("Governed DTC CSCA trust store is empty".to_string());
     }
     if let Some(msg) = value.get("error_message").and_then(|v| v.as_str()) {
         if !msg.is_empty() {
@@ -67,15 +59,26 @@ pub(super) async fn verify_dtc_payload(
         }
     }
     if !is_online {
-        warnings.push("DTC verification used locally cached governed trust data".to_string());
+        warnings.push("DTC verification used the cached selected TrustProfile".to_string());
     }
 
     let trust_chain_valid = dtc_trust_chain_valid(&checks);
     let revocation_status = parse_dtc_revocation_status(&value, &checks);
+    let actual_provenance = value
+        .get("certificate_policy")
+        .filter(|value| !value.is_null())
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()?;
+    let certificate_provenance = validated_certificate_provenance(
+        is_valid,
+        trust_chain_valid,
+        actual_provenance,
+        certificate_policy.provenance(),
+    )?;
 
     Ok(VerificationResult {
         verification_id: uuid::Uuid::new_v4().to_string(),
-        status: if is_valid {
+        status: if is_valid && trust_chain_valid {
             VerificationStatus::Valid
         } else {
             VerificationStatus::Invalid
@@ -96,6 +99,7 @@ pub(super) async fn verify_dtc_payload(
         revocation_status,
         verified_at: chrono::Utc::now().to_rfc3339(),
         warnings,
+        certificate_policy: certificate_provenance,
         emrtd_details: None,
         dtc_details: Some(DtcDetails {
             checks,
@@ -109,10 +113,7 @@ pub(super) async fn verify_dtc_payload(
     })
 }
 
-pub(super) fn build_dtc_verify_payload(
-    raw: &Value,
-    governed_trust_anchors: &[String],
-) -> AppResult<Value> {
+pub(super) fn build_dtc_verify_payload(raw: &Value) -> AppResult<Value> {
     let mut payload = match raw.get("dtc_data") {
         Some(dtc) => dtc.clone(),
         None => raw.clone(),
@@ -131,16 +132,7 @@ pub(super) fn build_dtc_verify_payload(
                 obj.insert(key.to_string(), value.clone());
             }
         }
-        obj.insert(
-            "trust_anchors_pem".to_string(),
-            Value::Array(
-                governed_trust_anchors
-                    .iter()
-                    .cloned()
-                    .map(Value::String)
-                    .collect(),
-            ),
-        );
+        obj.insert("trust_anchors_pem".to_string(), Value::Array(Vec::new()));
     }
 
     Ok(payload)
@@ -154,56 +146,7 @@ pub(super) fn dtc_contains_presented_trust_anchors(raw: &Value) -> bool {
             .is_some_and(|dtc| dtc.contains_key("trust_anchors_pem"))
 }
 
-pub(super) fn build_governed_dtc_csca_store(
-    records: &[TrustAnchorRecord],
-    now: DateTime<Utc>,
-    max_offline_hours: u32,
-) -> AppResult<(Vec<String>, usize)> {
-    let mut anchors = Vec::new();
-    let mut seen = HashSet::new();
-    let mut rejected_records = 0;
-
-    for record in records {
-        if !governed_csca_record_is_usable(record, now, max_offline_hours) {
-            rejected_records += 1;
-            continue;
-        }
-        if !seen.insert(record.anchor.certificate_hash.as_str()) {
-            continue;
-        }
-
-        marty_crypto::certificate::load_certificate_der(&record.anchor.certificate_der).map_err(
-            |_| {
-                AppError::Verification(
-                    "Stored governed DTC CSCA certificate is malformed".to_string(),
-                )
-            },
-        )?;
-        anchors.push(certificate_der_to_pem(&record.anchor.certificate_der));
-    }
-
-    Ok((anchors, rejected_records))
-}
-
-pub(super) fn governed_csca_record_is_usable(
-    record: &TrustAnchorRecord,
-    now: DateTime<Utc>,
-    max_offline_hours: u32,
-) -> bool {
-    let Some(provenance) = record.provenance.as_ref() else {
-        return false;
-    };
-    let maximum_age = Duration::hours(i64::from(max_offline_hours));
-    provenance.created_at <= now
-        && provenance.imported_at <= now
-        && provenance.created_at < provenance.expires_at
-        && provenance.expires_at > now
-        && now - provenance.created_at <= maximum_age
-        && record.anchor.synced_at == provenance.created_at
-        && record.anchor.not_before.is_none_or(|value| value <= now)
-        && record.anchor.not_after.is_none_or(|value| value > now)
-}
-
+#[cfg(test)]
 pub(super) fn certificate_der_to_pem(certificate_der: &[u8]) -> String {
     let encoded = BASE64_STANDARD.encode(certificate_der);
     let mut pem = String::from("-----BEGIN CERTIFICATE-----\n");
@@ -344,7 +287,7 @@ pub fn verify_dtc_offline(
 ) -> crate::error::AppResult<VerificationResult> {
     let raw = parse_json_input(credential_data_json, "DTC")?;
     let supplied_trust_anchors = dtc_contains_presented_trust_anchors(&raw);
-    let payload = build_dtc_verify_payload(&raw, &[])?;
+    let payload = build_dtc_verify_payload(&raw)?;
     let verify_json = serde_json::to_string(&payload)?;
     let verify_result = marty_verification::dtc::verify_dtc_json(&verify_json)
         .map_err(|e| AppError::Verification(format!("DTC verification failed: {}", e)))?;
@@ -407,6 +350,7 @@ pub fn verify_dtc_offline(
         revocation_status,
         verified_at: chrono::Utc::now().to_rfc3339(),
         warnings,
+        certificate_policy: None,
         emrtd_details: None,
         dtc_details: Some(DtcDetails {
             checks,

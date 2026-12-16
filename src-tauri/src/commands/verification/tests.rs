@@ -44,7 +44,7 @@ fn unrelated_credential_hardware_requirements_are_unchanged() {
 
 #[cfg(feature = "demo-fixtures")]
 #[test]
-fn generated_dtc_passes_the_exact_app_payload_adapter_with_governed_csca() {
+fn legacy_json_dtc_cannot_satisfy_canonical_icao_dtc_policy() {
     use base64::Engine as _;
 
     let output = tempfile::tempdir().unwrap();
@@ -68,13 +68,127 @@ fn generated_dtc_passes_the_exact_app_payload_adapter_with_governed_csca() {
                 .unwrap(),
         )
         .unwrap();
-    let payload =
-        build_dtc_verify_payload(&raw, &[certificate_der_to_pem(&certificate_der)]).unwrap();
-    let verified = marty_verification::dtc::verify_dtc_json(&payload.to_string()).unwrap();
-    let verified: Value = serde_json::from_str(&verified).unwrap();
-    assert_eq!(verified["is_valid"], true, "{verified:#}");
+    let payload = build_dtc_verify_payload(&raw).unwrap();
+    let profile =
+        resolved_certificate_profile(&certificate_der_to_pem(&certificate_der), "ICAO_DTC");
+    let result = marty_verification::dtc::verify_dtc_json_with_policy_at(
+        &payload.to_string(),
+        &profile,
+        time::OffsetDateTime::now_utc(),
+    );
+    assert!(
+        result.is_err(),
+        "Legacy JSON is not the ICAO ASN.1 wire format"
+    );
 }
 use serde_json::json;
+
+fn resolved_certificate_profile(certificate_pem: &str, format: &str) -> ResolvedCertificatePolicy {
+    use marty_verification::certificate_policy::{
+        resolve_certificate_policy_json, CertificatePolicyContext,
+    };
+    use marty_verification::governance::{canonical_digest_json, ProfileReference};
+    let profile = json!({
+        "id": "certificate-profile", "organization_id": "organization-1",
+        "name": "Governed certificate fixture", "status": "active", "profile_type": "CUSTOM",
+        "trust_purposes": ["CREDENTIAL_ISSUER"], "supported_formats": [format],
+        "trust_sources": [{"source_type":"ROOT_CA", "certificate_pem":certificate_pem}],
+        "allowed_algorithms": ["ES256"], "min_key_size_rsa": 2048, "min_key_size_ec": 256,
+        "require_key_usage":true, "max_chain_depth":5, "allow_self_signed":false,
+        "certificate_policy": {"trust_anchor_validity":"ALWAYS", "trust_anchor_constraints":"ALWAYS", "direct_pin_self_signature":"NOT_REQUIRED"},
+        "time_policy": {"clock_skew_seconds":0,"require_freshness":false,"require_not_before":false,"require_expiration":false},
+        "revocation_policy": {"check_mode":"SKIP","cache_ttl_seconds":300},
+        "revocation_services": {"enabled_methods":[]},
+        "compliance_status":"COMPLIANT", "created_at":"2026-01-01T00:00:00Z"
+    });
+    let digest = canonical_digest_json(&profile.to_string()).unwrap();
+    resolve_certificate_policy_json(
+        &profile.to_string(),
+        CertificatePolicyContext {
+            organization_id: "organization-1".into(),
+            purpose: "CREDENTIAL_ISSUER".into(),
+            profile: ProfileReference {
+                id: "certificate-profile".into(),
+                version: digest.strip_prefix("sha256:").unwrap().into(),
+                content_digest: digest,
+            },
+        },
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn governed_passport_adapter_returns_the_actual_profile_binding() {
+    use base64::Engine as _;
+    let package: Value = serde_json::from_str(include_str!(
+        "../../../../crates/marty-sync/src/fixtures/demo_emrtd/trust-package.json"
+    ))
+    .unwrap();
+    let certificate = BASE64_STANDARD
+        .decode(
+            package["csca_certificates"][0]["certificate_der_b64"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+    let profile = resolved_certificate_profile(&certificate_der_to_pem(&certificate), "ICAO_EMRTD");
+    let request: VerifyRequest = serde_json::from_value(json!({
+        "credential_type":"emrtd",
+        "credential_data": include_str!("../../../../crates/marty-sync/src/fixtures/demo_emrtd/valid-passport.json")
+    })).unwrap();
+    let now = time::OffsetDateTime::from_unix_timestamp(1_797_120_000).unwrap();
+    let mut result = verify_emrtd_payload(&request, &profile, false, now)
+        .await
+        .unwrap();
+    assert_eq!(
+        result.status,
+        VerificationStatus::Valid,
+        "{:?}",
+        result.warnings
+    );
+    assert_eq!(
+        result.certificate_policy.as_ref(),
+        Some(profile.provenance())
+    );
+    assert!(result.trust_chain.valid);
+    assert_eq!(result.revocation_status, RevocationStatus::Unknown);
+    assert_eq!(
+        result.disclosed_claims,
+        json!({"credential_format":"ICAO_EMRTD"})
+    );
+
+    // Reuse the public owner-wire fixture at the authenticated adapter boundary.
+    // Transport authentication and cache binding are covered in marty-sync.
+    let mut owner: Value = serde_json::from_str(include_str!(
+        "../../../../crates/marty-sync/tests/fixtures/canonical-passport-policy.json"
+    ))
+    .unwrap();
+    owner["organization_id"] = json!(profile.provenance().organization_id);
+    owner["trust_profile_id"] = json!(profile.provenance().profile.id);
+    owner["credential_requirements"][0]["trust_profile_id"] =
+        json!(profile.provenance().profile.id);
+    let document = owner.to_string();
+    let digest = marty_verification::governance::canonical_digest_json(&document).unwrap();
+    let cached: marty_sync::CachedPresentationPolicy = serde_json::from_value(json!({
+        "source":"https://owner.example/", "organization_id":owner["organization_id"],
+        "policy_id":owner["id"], "fetched_at":"2026-12-13T00:00:00Z",
+        "content_digest":digest, "document":document
+    }))
+    .unwrap();
+    let selected = policy::ActivePresentationPolicy::Governed(
+        cached.resolve_for_certificate("emrtd").unwrap(),
+    );
+    apply_selected_presentation_policy(&selected, &mut result, now.unix_timestamp() as u64);
+    assert_eq!(
+        result.status,
+        VerificationStatus::Valid,
+        "{:?}",
+        result.warnings
+    );
+    result.certificate_policy = None;
+    apply_selected_presentation_policy(&selected, &mut result, now.unix_timestamp() as u64);
+    assert_eq!(result.status, VerificationStatus::Invalid);
+}
 
 fn sample_challenge() -> LivenessChallenge {
     LivenessChallenge {
@@ -308,7 +422,7 @@ fn dtc_trust_rejects_duplicate_required_checks() {
 }
 
 #[test]
-fn dtc_payload_replaces_presented_anchors_with_governed_anchors() {
+fn dtc_payload_removes_presented_anchors_before_governed_validation() {
     let raw = json!({
         "dtc_data": {
             "dtc_id": "DTC-1",
@@ -317,12 +431,10 @@ fn dtc_payload_replaces_presented_anchors_with_governed_anchors() {
         "trust_anchors_pem": ["presented-envelope-anchor"],
         "certificate_chain_pem": ["presented-signer-certificate"]
     });
-    let governed = vec!["governed-csca".to_string()];
-
-    let payload = build_dtc_verify_payload(&raw, &governed).expect("payload");
+    let payload = build_dtc_verify_payload(&raw).expect("payload");
 
     assert!(dtc_contains_presented_trust_anchors(&raw));
-    assert_eq!(payload["trust_anchors_pem"], json!(["governed-csca"]));
+    assert_eq!(payload["trust_anchors_pem"], json!([]));
     assert_eq!(
         payload["certificate_chain_pem"],
         json!(["presented-signer-certificate"])
@@ -336,121 +448,9 @@ fn stateless_dtc_payload_cannot_use_presented_trust_anchors() {
         "trust_anchors_pem": ["presented-anchor"]
     });
 
-    let payload = build_dtc_verify_payload(&raw, &[]).expect("payload");
+    let payload = build_dtc_verify_payload(&raw).expect("payload");
 
     assert_eq!(payload["trust_anchors_pem"], json!([]));
-}
-
-#[test]
-fn governed_dtc_store_rejects_provenance_less_records() {
-    let record = TrustAnchorRecord {
-        anchor: marty_secure_storage::TrustAnchor {
-            id: "legacy".to_string(),
-            anchor_type: CoreTrustAnchorType::Csca,
-            jurisdiction: "US".to_string(),
-            subject: None,
-            issuer: None,
-            serial_number: None,
-            not_before: None,
-            not_after: None,
-            certificate_der: vec![1, 2, 3],
-            certificate_hash: "legacy".to_string(),
-            source: marty_secure_storage::TrustAnchorSource::Manual,
-            synced_at: Utc::now(),
-        },
-        provenance: None,
-    };
-
-    let (anchors, rejected) =
-        build_governed_dtc_csca_store(&[record], Utc::now(), 72).expect("legacy record is ignored");
-
-    assert!(anchors.is_empty());
-    assert_eq!(rejected, 1);
-}
-
-#[test]
-fn governed_dtc_store_encodes_authenticated_csca_der() {
-    use base64::Engine as _;
-
-    let vector: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/emrtd_verification_vectors.json"
-    ))
-    .expect("public eMRTD vector");
-    let certificate_der = base64::engine::general_purpose::STANDARD
-        .decode(vector["csca_der_base64"].as_str().expect("CSCA DER"))
-        .expect("CSCA DER base64");
-    let now = Utc::now();
-    let record = TrustAnchorRecord {
-        anchor: marty_secure_storage::TrustAnchor {
-            id: "governed".to_string(),
-            anchor_type: CoreTrustAnchorType::Csca,
-            jurisdiction: "USA".to_string(),
-            subject: None,
-            issuer: None,
-            serial_number: None,
-            not_before: None,
-            not_after: None,
-            certificate_der,
-            certificate_hash: "governed".to_string(),
-            source: marty_secure_storage::TrustAnchorSource::UsbImport,
-            synced_at: now,
-        },
-        provenance: Some(TrustPackageProvenance {
-            trust_domain: "usb:dtc-test".to_string(),
-            sequence: 1,
-            package_version: "1.0.0".to_string(),
-            created_at: now,
-            expires_at: now + Duration::hours(1),
-            signer_key_id: "dtc-test-signer".to_string(),
-            package_digest: "a".repeat(64),
-            imported_at: now,
-        }),
-    };
-
-    let (anchors, rejected) =
-        build_governed_dtc_csca_store(&[record], now, 72).expect("governed record");
-
-    assert_eq!(rejected, 0);
-    assert_eq!(anchors.len(), 1);
-    assert!(anchors[0].starts_with("-----BEGIN CERTIFICATE-----\n"));
-    assert!(anchors[0].ends_with("-----END CERTIFICATE-----\n"));
-}
-
-#[test]
-fn governed_dtc_store_rejects_expired_package_provenance() {
-    let now = Utc::now();
-    let record = TrustAnchorRecord {
-        anchor: marty_secure_storage::TrustAnchor {
-            id: "expired".to_string(),
-            anchor_type: CoreTrustAnchorType::Csca,
-            jurisdiction: "USA".to_string(),
-            subject: None,
-            issuer: None,
-            serial_number: None,
-            not_before: None,
-            not_after: None,
-            certificate_der: vec![1, 2, 3],
-            certificate_hash: "expired".to_string(),
-            source: marty_secure_storage::TrustAnchorSource::UsbImport,
-            synced_at: now - Duration::hours(73),
-        },
-        provenance: Some(TrustPackageProvenance {
-            trust_domain: "usb:expired-test".to_string(),
-            sequence: 1,
-            package_version: "1.0.0".to_string(),
-            created_at: now - Duration::hours(73),
-            expires_at: now + Duration::hours(1),
-            signer_key_id: "expired-test-signer".to_string(),
-            package_digest: "a".repeat(64),
-            imported_at: now - Duration::hours(73),
-        }),
-    };
-
-    let (anchors, rejected) = build_governed_dtc_csca_store(&[record], now, 72)
-        .expect("expired record is ignored before parsing its certificate");
-
-    assert!(anchors.is_empty());
-    assert_eq!(rejected, 1);
 }
 
 #[tokio::test]
