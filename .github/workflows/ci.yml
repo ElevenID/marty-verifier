@@ -79,7 +79,7 @@ jobs:
 
       - name: Install cargo-nextest
         if: steps.scope.outputs.mode == 'full' && matrix.task == 'tests'
-        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c
         with:
           tool: cargo-nextest@0.9.143
 
@@ -256,7 +256,7 @@ jobs:
         with:
           version: 9
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: steps.scope.outputs.mode != 'docs'
         with:
           node-version: "24"
@@ -308,7 +308,7 @@ jobs:
         with:
           version: 9
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         if: steps.scope.outputs.mode != 'docs'
         with:
           node-version: "24"
