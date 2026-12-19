@@ -75,7 +75,7 @@ jobs:
         run: python "$GITHUB_WORKSPACE/.github/scripts/private-forks.py" check
 
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
-        if: steps.scope.outputs.mode == 'full'
+        if: steps.scope.outputs.mode == 'full' || vars.PRIVATE_FORKS_ENABLED == 'true'
 
       - name: Install cargo-nextest
         if: steps.scope.outputs.mode == 'full' && matrix.task == 'tests'
@@ -105,7 +105,7 @@ jobs:
           key: ${{ runner.os }}-cargo-inputs-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Fetch locked private fork dependencies
-        if: steps.scope.outputs.mode == 'full' && vars.PRIVATE_FORKS_ENABLED == 'true'
+        if: vars.PRIVATE_FORKS_ENABLED == 'true'
         shell: bash
         working-directory: ${{ github.workspace }}
         env:
