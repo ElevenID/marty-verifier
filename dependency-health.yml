@@ -10,8 +10,8 @@ dependencies:
     decision: retain
     advisories: [RUSTSEC-2023-0071]
     tracking-issue: https://github.com/ElevenID/marty-verifier/issues/70
-    review-after: 2026-12-18
-    rationale: "Reviewed 2026-12-11 against the exact lock, crates.io RSA and CMS releases, and RUSTSEC-2023-0071. RSA 0.10.0 is stable and patched. This graph still selects RSA 0.9.10 through Core's public-verification adapters. CMS 0.3.0-rc.2 supports RSA 0.10 with newer certificate and DER types. Core issue 361 tracks coordinated compatibility testing and preserves the public-verification-only RSA boundary. The exact graph selects CMS 0.2.3 and x509-cert 0.2.5. Verifier issue 70 tracks the consumer acceptance checks."
+    review-after: 2026-12-25
+    rationale: "Reviewed 2026-12-18 against this candidate Cargo.lock, the exact Core pin 70bf09550ff0bf70cf8f7e5592ceb3211f8a0ba0 public RSA adapter, https://rustsec.org/advisories/RUSTSEC-2023-0071.html and https://docs.rs/crate/cms/0.3.0-rc.2. The lock selects RSA 0.9.10 via marty-crypto, marty-verification and marty-x509-verification; both CMS 0.2.3 and 0.3.0-rc.2 and x509-cert 0.2.5 and 0.3.1 coexist. RSA 0.10.0 is the patched release. Core's reviewed adapter exposes public verification and key inspection, not local signing; retain the existing boundary until Core issue 361 and Verifier issue 70 qualify the coordinated migration. No advisory clearance or runtime qualification is implied."
   - package: glib
     ecosystem: rust
     owner: ElevenID
@@ -22,5 +22,5 @@ dependencies:
     decision: fork
     advisories: [GHSA-wrw7-89jp-8q8g]
     tracking-issue: https://github.com/ElevenID/marty-verifier/issues/31
-    review-after: 2026-12-18
-    rationale: "Reviewed 2026-12-11 against the exact lock, current Tauri metadata and the owned annotated tag. The graph selects Tauri 2.12.5, runtime 2.12.3, GTK 0.18.2 and glib 0.18.5 at e60f1885a5168cb823914130e6bdd0e89ec1787c. The annotated elevenid-glib-0.18.5-rustsec-2024-0429 tag peels to the selected commit. Stable Tauri and tauri-runtime-wry 2.13.0 are available. Issue 31 retains qualification of the newer Linux desktop runtime and security graph."
+    review-after: 2026-12-25
+    rationale: "Reviewed 2026-12-18 against the exact Cargo.lock, https://rustsec.org/advisories/RUSTSEC-2024-0429.html and the actual glib/src/variant_iter.rs at ElevenID/gtk-rs-core revision e60f1885a5168cb823914130e6bdd0e89ec1787c. The selected 0.18.5 fork uses the corrected mutable out-pointer in VariantStrIter::impl_get. The lock contains GTK 0.18.2, Tauri 2.12.5 and tauri-runtime-wry 2.12.3. Published Tauri 2.13.1 and runtime-wry 2.14.0 still depend on GTK 0.19 (https://docs.rs/crate/tauri/latest and https://docs.rs/crate/tauri-runtime-wry/latest); this is not evidence that the resolved glib graph would meet the 0.20 advisory floor. Retain the existing pinned patch pending issue 31's Linux runtime and security qualification."
