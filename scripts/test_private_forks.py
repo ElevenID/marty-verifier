@@ -194,6 +194,26 @@ class PrivateForkAccessTests(unittest.TestCase):
                         private_forks.fetch(args)
                     run.assert_not_called()
 
+    def test_native_fetch_conditions_preserve_the_full_metadata_and_security_graph(self):
+        workflow = HELPER.parents[1] / "workflows/ci.yml"
+        ci = workflow.read_text(encoding="utf-8")
+        matrix = ci.split("  test-rust:\n", 1)[1].split("  rust-format:\n", 1)[0]
+        security = ci.split("  security:\n", 1)[1].split("  test-frontend-unit:\n", 1)[0]
+        command = 'python "$GITHUB_WORKSPACE/.github/scripts/private-forks.py" fetch --manifest-path "$GITHUB_WORKSPACE/Cargo.toml"'
+        prefix = "if: vars.PRIVATE_FORKS_ENABLED == 'true' && steps.scope.outputs.mode == 'full' && matrix.task == "
+        for row, targets in (
+            ("tests", ""),
+            ("clippy", " --target host-tuple"),
+            ("portable", " --target host-tuple --target wasm32-unknown-unknown"),
+        ):
+            with self.subTest(row=row):
+                body = matrix.split(prefix + f"'{row}'\n", 1)[1].split("\n      - name:", 1)[0]
+                self.assertIn(f"run: {command}{targets}\n", body + "\n")
+        self.assertEqual(matrix.count("PRIVATE_FORKS_READ_TOKEN: ${{ secrets.PRIVATE_FORKS_READ_TOKEN }}"), 3)
+        self.assertIn(f"run: {command}\n", security)
+        self.assertNotIn("--target ", security)
+        self.assertIn("cargo metadata --locked --all-features --format-version 1", matrix)
+
     def test_missing_reader_fails_before_cargo(self):
         env, event = self.context()
         with tempfile.TemporaryDirectory() as directory:
