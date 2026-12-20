@@ -148,6 +148,72 @@ class PrivateForkAccessTests(unittest.TestCase):
                                  if key.startswith("GIT_CONFIG_")))
             self.assertEqual(sorted(p.name for p in Path(directory).iterdir()), ["Cargo.toml", "event.json"])
 
+    def test_opt_in_target_scope_keeps_fetch_locked_and_token_local(self):
+        env, event = self.context()
+        with tempfile.TemporaryDirectory() as directory:
+            event_path = Path(directory) / "event.json"
+            event_path.write_text(json.dumps(event))
+            manifest = Path(directory) / "Cargo.toml"
+            manifest.write_text("[workspace]\n")
+            env.update(GITHUB_EVENT_PATH=str(event_path), PRIVATE_FORKS_READ_TOKEN="test-reader-value")
+            args = argparse.Namespace(command="fetch", container=False, token_file=None,
+                                      manifest_path=[str(manifest)], package=None,
+                                      target=["host-tuple", "wasm32-unknown-unknown"])
+            observed = []
+
+            def run(command, *, env, check):
+                observed.append((command, dict(env), check))
+
+            with patch.dict(os.environ, env, clear=True), patch.object(subprocess, "run", side_effect=run):
+                private_forks.fetch(args)
+                self.assertNotIn("PRIVATE_FORKS_READ_TOKEN", os.environ)
+            self.assertEqual(len(observed), 1)
+            command, child, checked = observed[0]
+            self.assertEqual(command, [
+                "cargo", "fetch", "--locked", "--manifest-path", str(manifest),
+                "--target", "host-tuple", "--target", "wasm32-unknown-unknown",
+            ])
+            self.assertTrue(checked)
+            self.assertEqual(child["PRIVATE_FORKS_READ_TOKEN"], "test-reader-value")
+
+    def test_target_scope_rejects_custom_targets_and_update_before_fetch(self):
+        env, event = self.context()
+        with tempfile.TemporaryDirectory() as directory:
+            event_path = Path(directory) / "event.json"
+            event_path.write_text(json.dumps(event))
+            env.update(GITHUB_EVENT_PATH=str(event_path), PRIVATE_FORKS_READ_TOKEN="test-reader-value")
+            for command, targets in (
+                    ("fetch", ["../../custom-target.json"]),
+                    ("fetch", ["--config"]),
+                    ("fetch", ["host-tuple", "host-tuple"]),
+                    ("update-core", ["host-tuple"])):
+                args = argparse.Namespace(command=command, container=False, token_file=None,
+                                          manifest_path=None, package=None, target=targets)
+                with self.subTest(command=command, targets=targets), patch.dict(os.environ, env, clear=True), patch.object(subprocess, "run") as run:
+                    with self.assertRaises(ValueError):
+                        private_forks.fetch(args)
+                    run.assert_not_called()
+
+    def test_native_fetch_conditions_preserve_the_full_metadata_and_security_graph(self):
+        workflow = HELPER.parents[1] / "workflows/ci.yml"
+        ci = workflow.read_text(encoding="utf-8")
+        matrix = ci.split("  test-rust:\n", 1)[1].split("  rust-format:\n", 1)[0]
+        security = ci.split("  security:\n", 1)[1].split("  test-frontend-unit:\n", 1)[0]
+        command = 'python "$GITHUB_WORKSPACE/.github/scripts/private-forks.py" fetch --manifest-path "$GITHUB_WORKSPACE/Cargo.toml"'
+        prefix = "if: vars.PRIVATE_FORKS_ENABLED == 'true' && steps.scope.outputs.mode == 'full' && matrix.task == "
+        for row, targets in (
+            ("tests", ""),
+            ("clippy", " --target host-tuple"),
+            ("portable", " --target host-tuple --target wasm32-unknown-unknown"),
+        ):
+            with self.subTest(row=row):
+                body = matrix.split(prefix + f"'{row}'\n", 1)[1].split("\n      - name:", 1)[0]
+                self.assertIn(f"run: {command}{targets}\n", body + "\n")
+        self.assertEqual(matrix.count("PRIVATE_FORKS_READ_TOKEN: ${{ secrets.PRIVATE_FORKS_READ_TOKEN }}"), 3)
+        self.assertIn(f"run: {command}\n", security)
+        self.assertNotIn("--target ", security)
+        self.assertIn("cargo metadata --locked --all-features --format-version 1", matrix)
+
     def test_missing_reader_fails_before_cargo(self):
         env, event = self.context()
         with tempfile.TemporaryDirectory() as directory:

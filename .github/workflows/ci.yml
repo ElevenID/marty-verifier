@@ -75,7 +75,7 @@ jobs:
         run: python "$GITHUB_WORKSPACE/.github/scripts/private-forks.py" check
 
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
-        if: steps.scope.outputs.mode == 'full' || vars.PRIVATE_FORKS_ENABLED == 'true'
+        if: steps.scope.outputs.mode == 'full'
 
       - name: Install cargo-nextest
         if: steps.scope.outputs.mode == 'full' && matrix.task == 'tests'
@@ -104,13 +104,31 @@ jobs:
             ~/.cargo/git/db
           key: ${{ runner.os }}-cargo-inputs-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Fetch locked private fork dependencies
-        if: vars.PRIVATE_FORKS_ENABLED == 'true'
+      # Metadata checks retain the complete platform graph; lint and portability
+      # fetch only their actual targets. Scoped docs/frontend rows need no fetch.
+      - name: Fetch locked private fork dependencies for full metadata
+        if: vars.PRIVATE_FORKS_ENABLED == 'true' && steps.scope.outputs.mode == 'full' && matrix.task == 'tests'
         shell: bash
         working-directory: ${{ github.workspace }}
         env:
           PRIVATE_FORKS_READ_TOKEN: ${{ secrets.PRIVATE_FORKS_READ_TOKEN }}
         run: python "$GITHUB_WORKSPACE/.github/scripts/private-forks.py" fetch --manifest-path "$GITHUB_WORKSPACE/Cargo.toml"
+
+      - name: Fetch locked private fork dependencies for native lint
+        if: vars.PRIVATE_FORKS_ENABLED == 'true' && steps.scope.outputs.mode == 'full' && matrix.task == 'clippy'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        env:
+          PRIVATE_FORKS_READ_TOKEN: ${{ secrets.PRIVATE_FORKS_READ_TOKEN }}
+        run: python "$GITHUB_WORKSPACE/.github/scripts/private-forks.py" fetch --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" --target host-tuple
+
+      - name: Fetch locked private fork dependencies for native and WASM portability
+        if: vars.PRIVATE_FORKS_ENABLED == 'true' && steps.scope.outputs.mode == 'full' && matrix.task == 'portable'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        env:
+          PRIVATE_FORKS_READ_TOKEN: ${{ secrets.PRIVATE_FORKS_READ_TOKEN }}
+        run: python "$GITHUB_WORKSPACE/.github/scripts/private-forks.py" fetch --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" --target host-tuple --target wasm32-unknown-unknown
 
       - name: Verify resolved crypto provider and public types
         if: steps.scope.outputs.mode == 'full' && matrix.task == 'tests'
