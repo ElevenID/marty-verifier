@@ -63,13 +63,13 @@ jobs:
 
 
       - name: Set up private fork helper runtime
-        if: vars.PRIVATE_FORKS_ENABLED == 'true'
+        if: vars.PRIVATE_FORKS_ENABLED == 'true' && steps.scope.outputs.mode == 'full'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
 
       - name: Require trusted private fork access
-        if: vars.PRIVATE_FORKS_ENABLED == 'true'
+        if: vars.PRIVATE_FORKS_ENABLED == 'true' && steps.scope.outputs.mode == 'full'
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python "$GITHUB_WORKSPACE/.github/scripts/private-forks.py" check
@@ -183,23 +183,41 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
 
+      - name: Classify the exact candidate diff
+        id: scope
+        working-directory: ${{ github.workspace }}
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: python3 scripts/ci_scope.py
+
+
+      - name: Report unchanged Rust dependency graph
+        if: github.event_name == 'pull_request' && (steps.scope.outputs.mode == 'docs' || steps.scope.outputs.mode == 'frontend')
+        run: echo "Rust dependency audit deferred to protected qualification; the exact diff leaves native inputs unchanged."
 
       - name: Set up private fork helper runtime
-        if: vars.PRIVATE_FORKS_ENABLED == 'true'
+        if: vars.PRIVATE_FORKS_ENABLED == 'true' && (github.event_name != 'pull_request' || (steps.scope.outputs.mode != 'docs' && steps.scope.outputs.mode != 'frontend'))
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
 
       - name: Require trusted private fork access
-        if: vars.PRIVATE_FORKS_ENABLED == 'true'
+        if: vars.PRIVATE_FORKS_ENABLED == 'true' && (github.event_name != 'pull_request' || (steps.scope.outputs.mode != 'docs' && steps.scope.outputs.mode != 'frontend'))
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python "$GITHUB_WORKSPACE/.github/scripts/private-forks.py" check
 
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        if: github.event_name != 'pull_request' || (steps.scope.outputs.mode != 'docs' && steps.scope.outputs.mode != 'frontend')
 
       - name: Install checksum-pinned Linux audit tools
+        if: github.event_name != 'pull_request' || (steps.scope.outputs.mode != 'docs' && steps.scope.outputs.mode != 'frontend')
         shell: bash
         run: |
           set -euo pipefail
@@ -231,7 +249,7 @@ jobs:
           printf '%s\n' "$tools_dir" >> "$GITHUB_PATH"
 
       - name: Fetch locked private fork dependencies
-        if: vars.PRIVATE_FORKS_ENABLED == 'true'
+        if: vars.PRIVATE_FORKS_ENABLED == 'true' && (github.event_name != 'pull_request' || (steps.scope.outputs.mode != 'docs' && steps.scope.outputs.mode != 'frontend'))
         shell: bash
         working-directory: ${{ github.workspace }}
         env:
@@ -239,13 +257,16 @@ jobs:
         run: python "$GITHUB_WORKSPACE/.github/scripts/private-forks.py" fetch --manifest-path "$GITHUB_WORKSPACE/Cargo.toml"
 
       - name: Run cargo-audit
+        if: github.event_name != 'pull_request' || (steps.scope.outputs.mode != 'docs' && steps.scope.outputs.mode != 'frontend')
         continue-on-error: true
         run: cargo audit
 
       - name: Check locked dependency licenses
+        if: github.event_name != 'pull_request' || (steps.scope.outputs.mode != 'docs' && steps.scope.outputs.mode != 'frontend')
         run: cargo deny --locked check licenses
 
       - name: Run remaining cargo-deny checks
+        if: github.event_name != 'pull_request' || (steps.scope.outputs.mode != 'docs' && steps.scope.outputs.mode != 'frontend')
         continue-on-error: true
         run: cargo deny check advisories bans sources
 
@@ -382,6 +403,8 @@ jobs:
             test "$result" = success
           done
       - name: Summarize CI performance
+        # Telemetry must never invalidate otherwise successful qualification.
+        continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           script: |
