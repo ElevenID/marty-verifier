@@ -32,6 +32,7 @@ jobs:
           python scripts/test_crypto_provider_boundary.py
           python scripts/test_stable_tag_gate.py
           python scripts/test_native_build_contract.py
+          python scripts/test_ci_public_compiler_plan.py
           python scripts/test_ci_scope.py
           python scripts/test_private_forks.py
 
@@ -143,6 +144,26 @@ jobs:
         if: steps.scope.outputs.mode == 'full' && matrix.task != 'clippy'
         run: |
           printf '%s\n' CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-tables-only >> "$GITHUB_ENV"
+
+      - name: Qualify public compiler seed candidates
+        if: steps.scope.outputs.mode == 'full' && matrix.task == 'tests'
+        shell: bash
+        run: |
+          # Only on a recipe-tool change or explicit qualification dispatch:
+          # ordinary development builds incur no unit-graph computation.
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] &&
+             git diff --quiet HEAD^1 HEAD -- scripts/ci_public_compiler_plan.py scripts/test_ci_public_compiler_plan.py; then
+            exit 0
+          fi
+          scratch="$(mktemp -d "$RUNNER_TEMP/public-compiler-plan.XXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          if timeout 45s env RUSTC_BOOTSTRAP=1 CARGO_NET_OFFLINE=true cargo test --locked --offline --workspace --all-features \
+              --no-run --unit-graph -Z unstable-options > "$scratch/graph.json" 2> "$scratch/diagnostics" &&
+             python scripts/ci_public_compiler_plan.py "$scratch/graph.json" > "$scratch/plan.json"; then
+            cat "$scratch/plan.json"
+          else
+            echo "Optional registry-only compiler seed qualification was unavailable."
+          fi
 
       - name: Run tests
         if: steps.scope.outputs.mode == 'full' && matrix.task == 'tests'
