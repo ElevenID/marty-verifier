@@ -34,6 +34,7 @@ jobs:
           python scripts/test_native_build_contract.py
           python scripts/test_ci_scope.py
           python scripts/test_private_forks.py
+          python scripts/test_ci_seed_public_pki.py
 
   test-rust:
     name: Rust ${{ matrix.task }} (ubuntu-26.04)
@@ -51,6 +52,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 2
+          persist-credentials: false
 
       - name: Classify the exact candidate diff
         id: scope
@@ -76,6 +78,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
         if: steps.scope.outputs.mode == 'full'
+        with:
+          toolchain: 1.97.1
 
       - name: Install cargo-nextest
         if: steps.scope.outputs.mode == 'full' && matrix.task == 'tests'
@@ -103,6 +107,12 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
           key: ${{ runner.os }}-cargo-inputs-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Seed exact public PKI Git objects
+        if: vars.PRIVATE_FORKS_ENABLED == 'true' && steps.scope.outputs.mode == 'full'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python -I scripts/ci_seed_public_pki.py
 
       # Metadata checks retain the complete platform graph; lint and portability
       # fetch only their actual targets. Scoped docs/frontend rows need no fetch.
@@ -215,6 +225,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
         if: github.event_name != 'pull_request' || (steps.scope.outputs.mode != 'docs' && steps.scope.outputs.mode != 'frontend')
+        with:
+          toolchain: 1.97.1
 
       - name: Install checksum-pinned Linux audit tools
         if: github.event_name != 'pull_request' || (steps.scope.outputs.mode != 'docs' && steps.scope.outputs.mode != 'frontend')
@@ -247,6 +259,12 @@ jobs:
             'cargo-deny-0.22.2-x86_64-unknown-linux-musl/cargo-deny'
 
           printf '%s\n' "$tools_dir" >> "$GITHUB_PATH"
+
+      - name: Seed exact public PKI Git objects
+        if: vars.PRIVATE_FORKS_ENABLED == 'true' && (github.event_name != 'pull_request' || (steps.scope.outputs.mode != 'docs' && steps.scope.outputs.mode != 'frontend'))
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python -I scripts/ci_seed_public_pki.py
 
       - name: Fetch locked private fork dependencies
         if: vars.PRIVATE_FORKS_ENABLED == 'true' && (github.event_name != 'pull_request' || (steps.scope.outputs.mode != 'docs' && steps.scope.outputs.mode != 'frontend'))
