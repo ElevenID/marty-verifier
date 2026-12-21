@@ -214,6 +214,24 @@ class PrivateForkAccessTests(unittest.TestCase):
         self.assertNotIn("--target ", security)
         self.assertIn("cargo metadata --locked --all-features --format-version 1", matrix)
 
+    def test_lightweight_ci_does_not_request_private_dependencies(self):
+        ci = (HELPER.parents[1] / "workflows/ci.yml").read_text(encoding="utf-8")
+        matrix = ci.split("  test-rust:\n", 1)[1].split("  rust-format:\n", 1)[0]
+        audit = ci.split("  security:\n", 1)[1].split("  test-frontend-unit:\n", 1)[0]
+        full = "if: vars.PRIVATE_FORKS_ENABLED == 'true' && steps.scope.outputs.mode == 'full'"
+        audit_required = (
+            "github.event_name != 'pull_request' || "
+            "(steps.scope.outputs.mode != 'docs' && steps.scope.outputs.mode != 'frontend')"
+        )
+        for name in ("Set up private fork helper runtime", "Require trusted private fork access"):
+            self.assertIn(f"- name: {name}\n        {full}\n", matrix)
+        self.assertLess(audit.index("Classify the exact candidate diff"), audit.index("Require trusted private fork access"))
+        for name in ("Set up private fork helper runtime", "Require trusted private fork access", "Fetch locked private fork dependencies"):
+            self.assertIn(f"- name: {name}\n        if: vars.PRIVATE_FORKS_ENABLED == 'true' && ({audit_required})\n", audit)
+        for name in ("Install checksum-pinned Linux audit tools", "Run cargo-audit", "Check locked dependency licenses", "Run remaining cargo-deny checks"):
+            self.assertIn(f"- name: {name}\n        if: {audit_required}\n", audit)
+        self.assertIn("Rust dependency audit deferred to protected qualification", audit)
+
     def test_missing_reader_fails_before_cargo(self):
         env, event = self.context()
         with tempfile.TemporaryDirectory() as directory:
