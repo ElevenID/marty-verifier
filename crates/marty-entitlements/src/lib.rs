@@ -34,6 +34,12 @@ impl EntitlementProvider for AllowAllEntitlementProvider {
 }
 
 #[cfg(test)]
+mod pr_feedback_timing {
+    #[test]
+    fn package_compiles() {}
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
