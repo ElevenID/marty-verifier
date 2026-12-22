@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import ci_scope
+import ci_library_scope
 
 
 class ScopeTests(unittest.TestCase):
@@ -78,6 +79,40 @@ class ScopeTests(unittest.TestCase):
         self.git("commit", "-qm", "symlink")
         head = self.git("rev-parse", "HEAD").decode().strip()
         self.assertEqual(ci_scope.scope(self.base, head, "pull_request"), "full")
+
+    def candidate(self, filename):
+        self.write(filename)
+        source = self.commit()
+        tree = self.git("rev-parse", "HEAD^{tree}").decode().strip()
+        head = self.git("commit-tree", tree, "-p", self.base, "-p", source, "-m", "merge").decode().strip()
+        self.git("reset", "--hard", head)
+        return self.base, head, source
+
+    def test_library_selection_requires_both_parents_and_pr(self):
+        args = self.candidate("crates/marty-sync/src/nested/foo.rs")
+        select = ci_library_scope.libraries
+        self.assertEqual(select(*args, "pull_request"), ["marty-app-storage", "marty-sync"])
+        for event in ("merge_group", "workflow_dispatch"):
+            self.assertEqual(select(*args, event), [])
+        for index in range(3):
+            wrong = list(args)
+            wrong[index] = "0" * 40
+            self.assertEqual(select(*wrong, "pull_request"), [])
+
+    def test_library_only_and_mixed_diff(self):
+        args = self.candidate("crates/marty-entitlements/tests/foo.rs")
+        self.assertEqual(ci_library_scope.libraries(*args, "pull_request"), ["marty-entitlements"])
+        for path in ("Cargo.lock", "crates/marty-sync/build.rs", "src-tauri/src/lib.rs",
+                     "ui/src/app.ts", "crates/unknown/src/lib.rs", "crates/marty-sync/Cargo.toml"):
+            self.git("reset", "--hard", args[1])
+            self.assertEqual(ci_library_scope.libraries(*self.candidate(path), "pull_request"), [])
+
+    def test_library_link_falls_back(self):
+        path = self.repo / "crates/marty-reporting/src"
+        path.mkdir(parents=True)
+        (path / "link.rs").symlink_to("other.rs")
+        args = self.candidate("crates/marty-reporting/src/lib.rs")
+        self.assertEqual(ci_library_scope.libraries(*args, "pull_request"), [])
 
 
 if __name__ == "__main__":
