@@ -38,6 +38,9 @@ jobs:
           python scripts/test_ci_seed_public_pki.py
 
   test-rust:
+    permissions:
+      contents: read
+      actions: read
     name: Rust ${{ matrix.task }} (ubuntu-26.04)
     runs-on: ubuntu-26.04
     env:
@@ -175,6 +178,12 @@ jobs:
             echo "Optional registry-only compiler seed qualification was unavailable."
           fi
 
+      - name: Restore shared public Rust compiler objects
+        if: vars.PRIVATE_FORKS_ENABLED == 'true' && steps.scope.outputs.mode == 'full' && matrix.task == 'tests'
+        uses: ElevenID/marty-core/.github/actions/public-rust-seed@d3c067e5d9c7935a7172423236fa32ea931f8cdc
+        with:
+          token: ${{ github.token }}
+
       - name: Run tests
         if: steps.scope.outputs.mode == 'full' && matrix.task == 'tests'
         run: cargo nextest run --locked --workspace --all-features
@@ -197,6 +206,11 @@ jobs:
       - name: Run clippy
         if: steps.scope.outputs.mode == 'full' && matrix.task == 'clippy'
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+
+      - name: Report shared compiler cache statistics
+        if: always() && vars.PRIVATE_FORKS_ENABLED == 'true' && matrix.task == 'tests' && env.SCCACHE_DIR != ''
+        shell: bash
+        run: timeout 10s "$RUSTC_WRAPPER" --stop-server || true
 
   rust-format:
     name: Rust Formatting
